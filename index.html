@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pásalo</title>
+<meta name="theme-color" content="#1f5eff">
+<meta name="description" content="Pasa fotos y archivos del cel a la compu y de la compu al cel.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Pásalo">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="top">
+  <div class="marca"><img src="icons/icon-192.png" alt=""> <b>Pásalo</b></div>
+  <div id="estado" class="estado gris">Iniciando…</div>
+</header>
+
+<main>
+  <!-- Pantalla 1: ¿qué aparato es? -->
+  <section id="vistaElegir" hidden>
+    <h1>¿En qué aparato estás?</h1>
+    <p class="sub">Solo se pregunta la primera vez.</p>
+    <button class="grande azul" id="btnSoyCompu">💻 Esta es la COMPU</button>
+    <button class="grande negro" id="btnSoyCel">📱 Este es el CEL</button>
+  </section>
+
+  <!-- COMPU -->
+  <section id="vistaCompu" hidden>
+    <div class="tarjeta" id="cajaQR">
+      <h2>Conecta tu cel</h2>
+      <p>Escanea este código con la <b>cámara del cel</b>:</p>
+      <div id="qr" class="qr"></div>
+      <p class="sub">o en el cel abre Pásalo y escribe el código:</p>
+      <div class="codigo" id="codigoCompu">······</div>
+    </div>
+
+    <div class="tarjeta">
+      <h2>¿Dónde se guarda lo que llega?</h2>
+      <p id="carpetaTexto">Lo que mandes del cel se guarda en <b>Descargas</b>.</p>
+      <button class="mediano" id="btnCarpeta" hidden>📁 Elegir carpeta</button>
+      <button class="mediano amarillo" id="btnPermiso" hidden>🔓 Dar permiso a la carpeta</button>
+    </div>
+
+    <div class="tarjeta">
+      <h2>Mandar al cel</h2>
+      <label class="soltar" id="soltarCompu">
+        <input type="file" multiple id="archivosCompu">
+        <span>📤 Arrastra archivos aquí<br><small>o haz clic para elegirlos</small></span>
+      </label>
+      <div class="filaTexto">
+        <input type="text" id="textoCompu" placeholder="Pega un texto o link para mandarlo…">
+        <button class="mediano" id="btnTextoCompu">Mandar</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- CEL -->
+  <section id="vistaCel" hidden>
+    <div class="tarjeta" id="cajaCodigo" hidden>
+      <h2>Conectar con la compu</h2>
+      <p>Abre Pásalo en la compu y escanea su código con la cámara, o escríbelo aquí:</p>
+      <div class="filaTexto">
+        <input type="text" id="inCodigo" maxlength="6" placeholder="CÓDIGO" autocapitalize="characters" autocomplete="off">
+        <button class="mediano" id="btnConectar">Conectar</button>
+      </div>
+    </div>
+
+    <label class="grande azul botonArchivo" id="lblMandar">
+      <input type="file" multiple id="archivosCel">
+      📤 Mandar a la compu
+    </label>
+    <div class="filaTexto">
+      <input type="text" id="textoCel" placeholder="Texto o link para la compu…">
+      <button class="mediano" id="btnTextoCel">Mandar</button>
+    </div>
+  </section>
+
+  <section id="vistaLista" hidden>
+    <h2 class="titLista">Movimientos</h2>
+    <ul id="lista" class="lista"></ul>
+    <p class="sub vacio" id="vacio">Aquí aparece lo que mandes y lo que te llegue.</p>
+  </section>
+</main>
+
+<footer>
+  <button class="link" id="btnCambiar">Cambiar aparato / conexión</button>
+  <span class="ver" id="ver"></span>
+</footer>
+
+<script src="lib/peerjs.min.js"></script>
+<script src="lib/qrcode.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
