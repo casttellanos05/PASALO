@@ -1,6 +1,6 @@
 /* Pásalo — pasar archivos cel <-> compu, directo entre aparatos (WebRTC / PeerJS). */
 'use strict';
-const VERSION = '1.0';
+const VERSION = '1.1';
 const PREFIJO = 'pasalo-k7c-';            // prefijo de los IDs en el servidor público de PeerJS
 const TROZO = 32 * 1024;                  // tamaño de cada pedazo que se manda
 const BUFFER_MAX = 4 * 1024 * 1024;       // no llenar más de 4 MB el canal
@@ -345,7 +345,7 @@ function iniciarCel() {
   mostrar('cel');
   const codigo = LS.get('compu');
   $('cajaCodigo').hidden = !!codigo;
-  $('lblMandar').style.opacity = codigo ? '' : '.4';
+  $('lblMandar').hidden = !codigo;
   if (!codigo) { estado('Sin conectar', 'gris'); return; }
   estado('Buscando la compu…', 'gris');
   peer = new Peer(PEER_OPC);
@@ -416,6 +416,9 @@ $('btnCarpeta').onclick = elegirCarpeta;
 $('btnPermiso').onclick = pedirPermiso;
 $('archivosCompu').onchange = (e) => { mandarArchivos(e.target.files); e.target.value = ''; };
 $('archivosCel').onchange = (e) => { mandarArchivos(e.target.files); e.target.value = ''; };
+$('fotosCel').onchange = (e) => { mandarArchivos(e.target.files); e.target.value = ''; };
+$('btnFotosCel').onclick = () => $('fotosCel').click();
+$('btnArchivosCel').onclick = () => $('archivosCel').click();
 $('btnTextoCompu').onclick = () => { if (mandarTexto($('textoCompu').value)) $('textoCompu').value = ''; };
 $('btnTextoCel').onclick = () => { if (mandarTexto($('textoCel').value)) $('textoCel').value = ''; };
 $('textoCompu').onkeydown = (e) => { if (e.key === 'Enter') $('btnTextoCompu').click(); };
@@ -434,5 +437,12 @@ document.addEventListener('visibilitychange', () => {
   if (esPapel() === 'compu') revisarPermiso();
 });
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator) {
+  const habiaSW = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
+  // Cuando llega una versión nueva, recargar una vez (si no se está pasando nada)
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (habiaSW && !enviando && !sessionStorage.getItem('pasalo.recargado')) { sessionStorage.setItem('pasalo.recargado', '1'); location.reload(); }
+  });
+}
 arrancar();

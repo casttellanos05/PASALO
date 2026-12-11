@@ -51,3 +51,5 @@ button{font:inherit;cursor:pointer;border:0}
 footer{display:flex;justify-content:space-between;align-items:center;padding:12px 16px;color:var(--gris);font-size:13px;max-width:760px;margin:0 auto;width:100%}
 .link{background:none;color:var(--gris);text-decoration:underline;padding:0;font-size:13px}
 .aviso{background:#fff5d6;border:1px solid #f1dc8c;border-radius:12px;padding:10px 12px;margin-bottom:14px;font-size:14px}
+.oculto{position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0}
+.titMandar{margin:4px 0 10px}

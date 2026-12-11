@@ -47,8 +47,8 @@
 
     <div class="tarjeta">
       <h2>Mandar al cel</h2>
-      <label class="soltar" id="soltarCompu">
-        <input type="file" multiple id="archivosCompu">
+      <input type="file" multiple id="archivosCompu" class="oculto">
+      <label class="soltar" id="soltarCompu" for="archivosCompu">
         <span>📤 Arrastra archivos aquí<br><small>o haz clic para elegirlos</small></span>
       </label>
       <div class="filaTexto">
@@ -69,10 +69,13 @@
       </div>
     </div>
 
-    <label class="grande azul botonArchivo" id="lblMandar">
-      <input type="file" multiple id="archivosCel">
-      📤 Mandar a la compu
-    </label>
+    <div id="lblMandar">
+      <h2 class="titMandar">Mandar a la compu</h2>
+      <button class="grande azul" id="btnFotosCel">📷 Fotos y videos</button>
+      <button class="grande negro" id="btnArchivosCel">📁 Archivos (PDF, Word, etc.)</button>
+    </div>
+    <input type="file" multiple accept="image/*,video/*" id="fotosCel" class="oculto">
+    <input type="file" multiple id="archivosCel" class="oculto">
     <div class="filaTexto">
       <input type="text" id="textoCel" placeholder="Texto o link para la compu…">
       <button class="mediano" id="btnTextoCel">Mandar</button>
