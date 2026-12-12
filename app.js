@@ -1,6 +1,11 @@
 /* Pásalo — pasar archivos cel <-> compu, directo entre aparatos (WebRTC / PeerJS). */
 'use strict';
-const VERSION = '3.0';
+const VERSION = '3.1';
+const SITIO = 'https://casttellanos05.github.io/PASALO/';
+// Dentro del programa de la compu esta misma página vive en /internet/ y guarda directo en la carpeta del programa
+const PROGRAMA = location.hostname === 'localhost' && location.pathname.startsWith('/internet/');
+// Quien abre un link de invitación (#i=CLAVE) solo puede mandar
+const INVITA = (location.hash.match(/i=([A-Z0-9]{12})$/i) || [])[1];
 const PREFIJO = 'pasalo-k7c-';            // prefijo de los IDs en el servidor público de PeerJS
 const BLOQUE = 4 * 1024 * 1024;           // cuánto se lee del archivo / se escribe al disco de una vez
 const BUFFER_MAX = 4 * 1024 * 1024;       // no llenar más de 4 MB el canal
@@ -94,7 +99,36 @@ function idb() {
 async function idbGet(k) { const db = await idb(); return new Promise((ok) => { const r = db.transaction('kv').objectStore('kv').get(k); r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); }); }
 async function idbSet(k, v) { const db = await idb(); return new Promise((ok) => { const t = db.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = ok; t.onerror = ok; }); }
 
+let local = null;                // { clave, carpeta } del programa
+async function datosLocales() {
+  const d = await (await fetch('../pc')).json();
+  return (local = { clave: d.clave, carpeta: d.carpeta });
+}
+// Escribe por partes en el programa, con la misma entrada que usa la conexión directa
+async function escritorLocal(nombre, total) {
+  const { clave } = local || await datosLocales();
+  const id = (codigoNuevo() + codigoNuevo() + codigoNuevo()).toLowerCase(), cab = { 'X-Clave': clave };
+  let va = 0, listo = '';
+  const write = async (b) => {
+    const r = await fetch(`../subir?id=${id}&tam=${total}&desde=${va}&nombre=${encodeURIComponent(nombre)}`, { method: 'POST', headers: cab, body: b });
+    const x = await r.json();
+    va += b.size;
+    if (x.listo) { listo = x.nombre || nombre; return; }
+    if (x.error !== 'posicion' || x.tengo !== va) throw new Error(x.error === 'espacio' ? 'la compu ya no tiene espacio' : 'la compu no pudo guardarlo');
+  };
+  return {
+    write,
+    close: async () => { if (!listo) await write(new Blob([])); if (!listo) throw new Error('no se terminó de guardar'); return listo; },
+    abort: () => fetch('../cancelar?id=' + id, { method: 'POST', headers: cab })
+  };
+}
+
 async function prepararCarpeta() {
+  if (PROGRAMA) {
+    $('carpetaTexto').innerHTML = 'Lo que llegue se guarda solo en <b></b> ✓';
+    try { $('carpetaTexto').querySelector('b').textContent = (await datosLocales()).carpeta; } catch (e) { setTimeout(prepararCarpeta, 3000); }
+    return;
+  }
   if (!('showDirectoryPicker' in window)) {
     $('carpetaTexto').innerHTML = 'Lo que mandes del cel se guarda en <b>Descargas</b>. (Para elegir otra carpeta usa Chrome o Edge.)';
     return;
@@ -104,6 +138,7 @@ async function prepararCarpeta() {
   await revisarPermiso();
 }
 async function revisarPermiso() {
+  if (PROGRAMA) return;
   if (!carpeta) { carpetaOk = false; pintarCarpeta(); return; }
   let p = 'denied';
   try { p = await carpeta.queryPermission({ mode: 'readwrite' }); } catch (e) { carpeta = null; }
@@ -158,13 +193,13 @@ function destino(clave) {
   if (!destinos.has(clave)) destinos.set(clave, { con: null, cola: [], activos: new Map(), bombeando: false });
   return destinos.get(clave);
 }
-function claveDe(c) { return esPapel() === 'cel' ? 'compu' : ((c.metadata && c.metadata.ap) || c.peer); }
+function claveDe(c) { return esPapel() === 'cel' ? 'compu' : (c.invitado ? 'inv:' : '') + ((c.metadata && c.metadata.ap) || c.peer); }
 function hayEnvios() { return [...destinos.values()].some((d) => d.cola.length || d.activos.size); }
 
 function mandarArchivos(files) {
   files = Array.from(files || []);
   if (!files.length) return;
-  const ds = esPapel() === 'cel' ? [destino('compu')] : [...destinos.values()].filter((d) => d.con && d.con.open);
+  const ds = esPapel() === 'cel' ? [destino('compu')] : [...destinos.values()].filter((d) => d.con && d.con.open && !d.con.invitado);
   if (!ds.length) { alert('Primero conecta el cel (escanea el código).'); return; }
   $('pendientes').hidden = true;
   if (!hayEnvios()) tandaNueva();
@@ -203,8 +238,9 @@ function reenviar(d, t) {
 function mandarTexto(texto) {
   texto = (texto || '').trim();
   if (!texto) return false;
-  if (!conexiones.size) { alert('No hay nada conectado todavía.'); return false; }
-  for (const c of conexiones) c.send(JSON.stringify({ t: 'texto', texto }));
+  const cs = [...conexiones].filter((c) => c.open && !c.invitado);
+  if (!cs.length) { alert('No hay nada conectado todavía.'); return false; }
+  for (const c of cs) c.send(JSON.stringify({ t: 'texto', texto }));
   itemNuevo({ ico: '💬', texto, det: 'Mandado ✓' });
   return true;
 }
@@ -216,7 +252,7 @@ function pintarTanda(ya) {
   Marcelino.trabajando(!acabo || recibiendo.size > 0);
   if (ya) {
     if (tanda.total) Marcelino.avance(tanda.listos, tanda.total, tanda.fallas);
-    const abiertos = [...conexiones].filter((c) => c.open);       // que el otro aparato también vea el avance
+    const abiertos = [...conexiones].filter((c) => c.open && !c.invitado);       // que el otro aparato también vea el avance
     if (tanda.total && abiertos.length === 1) abiertos[0].send(JSON.stringify({ t: 'avance', listos: tanda.listos, total: tanda.total, fallas: tanda.fallas }));
     Pendientes.guardar([...destinos.values()].flatMap((d) => [...d.activos.values(), ...d.cola]).concat([...fallidos].map((x) => x.t)).map((t) => t.f.name));
     $('btnReenviar').hidden = !fallidos.size;
@@ -377,6 +413,7 @@ function atenderConexion(c) {
         if (a) { if (actual === a) actual = null; a.it.fin(); a.it.det('Lo cancelaron'); await tirar(a); }
         return;
       }
+      if (m.t === 'fuera' && INVITA) return finInvitacion();
       if (m.t === 'avance') return avanceAjeno(m);
       if (m.t === 'ok') return confirmado(destino(claveDe(c)), m.id);
       if (m.t === 'error') return rechazado(destino(claveDe(c)), m.id, m.motivo);
@@ -399,7 +436,7 @@ function atenderConexion(c) {
   // Deshace un archivo a medias (y el hueco vacío que dejó en la carpeta)
   async function tirar(a) {
     recibiendo.delete(a.id);
-    if (a.escritor) { await a.escritor.abort().catch(() => {}); await carpeta.removeEntry(a.archivo).catch(() => {}); }
+    if (a.escritor) { await a.escritor.abort().catch(() => {}); if (!PROGRAMA) await carpeta.removeEntry(a.archivo).catch(() => {}); }
   }
   // Junta los pedacitos y los escribe de un jalón (mucho más rápido que uno por uno)
   async function vaciar(a) {
@@ -422,7 +459,8 @@ function atenderConexion(c) {
     const nombre = limpiarNombre(m.nombre);
     const it = itemNuevo({ ico: icono(m.tipo, nombre), nombre, det: 'Llegando…' });
     const a = { id: m.id, nombre, tam: m.tam, tipo: m.tipo, it, llevo: 0, junto: 0, pinto: 0, trozos: [], partes: [], escritor: null, archivo: nombre, dueno: c, espera: () => cola };
-    if (carpeta && carpetaOk) {
+    if (PROGRAMA) { try { a.escritor = await escritorLocal(nombre, m.tam); } catch (e) { a.escritor = null; } }   // si no contesta, va a Descargas
+    else if (carpeta && carpetaOk) {
       try {
         a.archivo = await nombreLibre(nombre);
         const fh = await carpeta.getFileHandle(a.archivo, { create: true });
@@ -444,9 +482,10 @@ function atenderConexion(c) {
     }
     await vaciar(a);
     if (a.escritor) {
-      await a.escritor.close();
+      const quedo = await a.escritor.close();
+      if (PROGRAMA) a.archivo = quedo;
       a.it.fin();
-      a.it.det(`Guardado en ${carpeta.name}${a.archivo !== a.nombre ? ' como ' + a.archivo : ''} · ${tam(a.tam)}`);
+      a.it.det(`${c.invitado ? 'De tu invitado · ' : ''}Guardado en ${PROGRAMA ? 'tu carpeta' : carpeta.name}${a.archivo !== a.nombre ? ' como ' + a.archivo : ''} · ${tam(a.tam)}`);
     } else {
       const blob = new Blob(a.partes, { type: a.tipo || 'application/octet-stream' });
       a.partes = [];
@@ -477,7 +516,7 @@ function atenderConexion(c) {
     decir({ t: 'ok', id: a.id });
   }
   function textoRecibido(texto) {
-    const it = itemNuevo({ ico: '💬', texto, det: 'Te llegó un texto' });
+    const it = itemNuevo({ ico: '💬', texto, det: c.invitado ? 'Tu invitado te mandó un texto' : 'Te llegó un texto' });
     it.accion(boton('Copiar', async (ev) => {
       try { await navigator.clipboard.writeText(texto); ev.target.textContent = 'Copiado ✓'; } catch (e) {}
     }));
@@ -515,10 +554,13 @@ function registrarConexion(c, alAbrir) {
 function pintarEstado() {
   const n = [...conexiones].filter((c) => c.open).length;
   if (esPapel() === 'compu') {
-    if (n === 0) estado(peer && peer.open ? 'Esperando al cel' : 'Conectando…', peer && peer.open ? 'amar' : 'gris');
+    const inv = [...conexiones].filter((c) => c.open && c.invitado).length;
+    pintarInvitacion();
+    if (inv) estado(inv === n ? 'Invitado conectado ✓' : 'Cel e invitado ✓', 'verde');
+    else if (n === 0) estado(peer && peer.open ? 'Esperando al cel' : 'Conectando…', peer && peer.open ? 'amar' : 'gris');
     else estado(n === 1 ? 'Cel conectado ✓' : `${n} cels conectados ✓`, 'verde');
   } else {
-    if (n > 0) estado('Compu conectada ✓', 'verde');
+    if (n > 0) estado(INVITA ? 'Conectado con Crhis ✓' : 'Compu conectada ✓', 'verde');
   }
 }
 
@@ -527,10 +569,12 @@ function iniciarCompu() {
   let codigo = LS.get('codigo');
   if (!codigo) { codigo = codigoNuevo(); LS.set('codigo', codigo); }
   $('codigoCompu').textContent = codigo;
-  const url = location.origin + location.pathname + '#c=' + codigo;
+  const url = (PROGRAMA ? SITIO : location.origin + location.pathname) + '#c=' + codigo;
   const qr = qrcode(0, 'M'); qr.addData(url); qr.make();
   $('qr').innerHTML = qr.createSvgTag({ cellSize: 6, margin: 2, scalable: true });
   prepararCarpeta();
+  if (invitacion()) abrirInvitacion();
+  pintarInvitacion();
 
   const conectar = () => {
     estado('Conectando…', 'gris');
@@ -539,6 +583,7 @@ function iniciarCompu() {
     peer.on('connection', (c) => registrarConexion(c));
     peer.on('disconnected', () => { estado('Reconectando…', 'gris'); setTimeout(() => { if (peer && !peer.destroyed) peer.reconnect(); }, 2000); });
     peer.on('error', (e) => {
+      if (e.type === 'unavailable-id' && PROGRAMA) { estado('Abierto en otra ventana', 'amar'); setTimeout(() => { try { peer.destroy(); } catch (x) {} conectar(); }, 5000); return; }
       if (e.type === 'unavailable-id') { estado('Ya abierta en otra ventana', 'rojo'); alert('Pásalo ya está abierto en otra pestaña o ventana de esta compu. Usa esa o ciérrala y recarga.'); return; }
       if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) {
         estado('Sin internet, reintentando…', 'rojo');
@@ -549,23 +594,81 @@ function iniciarCompu() {
   conectar();
 }
 
+/* ---------- invitar a alguien (solo puede mandar) ---------- */
+const DURA = 24 * 3600 * 1000;
+let peerInv = null;
+function invitacion() {
+  let v = null;
+  try { v = JSON.parse(LS.get('invitacion')); } catch (e) {}
+  return v && v.vence > Date.now() ? v : null;
+}
+function linkInvitacion() { const v = invitacion(); return v ? (PROGRAMA ? SITIO : location.origin + location.pathname) + '#i=' + v.codigo : ''; }
+function crearInvitacion() {
+  if (!invitacion()) LS.set('invitacion', JSON.stringify({ codigo: codigoNuevo() + codigoNuevo(), vence: Date.now() + DURA }));
+  abrirInvitacion(); pintarInvitacion();
+  Marcelino.di('¡Invitación lista! Mándale el link y deja esta ventana abierta.', 'feliz', 6000);
+}
+function abrirInvitacion() {
+  const v = invitacion();
+  if (!v || peerInv) return;
+  const p = peerInv = new Peer(PREFIJO + 'inv-' + v.codigo, PEER_OPC);
+  const otraVez = () => setTimeout(() => { if (peerInv !== p) return; peerInv = null; p.destroy(); abrirInvitacion(); }, 5000);
+  p.on('connection', (c) => {
+    c.invitado = true;
+    if (peerInv !== p || !invitacion()) { c.on('open', () => despedir(c)); return; }
+    registrarConexion(c);
+  });
+  p.on('disconnected', () => setTimeout(() => { if (peerInv === p && !p.destroyed) p.reconnect(); }, 2000));
+  p.on('error', (e) => { if (['unavailable-id', 'network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) otraVez(); });
+}
+function despedir(c) { try { c.send(JSON.stringify({ t: 'fuera' })); } catch (e) {} setTimeout(() => c.close(), 800); }
+function cerrarInvitacion() {
+  LS.del('invitacion');
+  for (const c of conexiones) if (c.invitado) despedir(c);
+  const p = peerInv; peerInv = null;
+  if (p) { p.disconnect(); setTimeout(() => p.destroy(), 1500); }
+  pintarInvitacion();
+}
+function pintarInvitacion() {
+  const v = invitacion();
+  $('invNo').hidden = !!v; $('invSi').hidden = !v;
+  if (!v) return;
+  const link = linkInvitacion(), d = new Date(v.vence);
+  $('invLink').textContent = link;
+  $('invVence').textContent = `Sirve hasta ${d.toDateString() === new Date().toDateString() ? 'hoy' : 'mañana'} a las ${d.toLocaleTimeString('es-MX', { hour: 'numeric', minute: '2-digit' })}`.replace(/\.?$/, '.');
+  $('btnInvWhats').href = 'https://wa.me/?text=' + encodeURIComponent('Mándame tus fotos, videos o archivos por aquí. No tienes que instalar nada:\n' + link);
+  const n = [...conexiones].filter((c) => c.open && c.invitado).length;
+  $('invEstado').textContent = n ? (n === 1 ? '🟢 Tu invitado ya está conectado' : `🟢 ${n} invitados conectados`) : '🟡 Esperando a que abran el link…';
+}
+// Al vencer se cierra sola, pero deja terminar lo que venga en camino
+setInterval(() => { if (LS.get('invitacion') && !invitacion() && !recibiendo.size && esPapel() === 'compu') cerrarInvitacion(); }, 30000);
+// Del lado del invitado
+let despedido = false;
+function finInvitacion() {
+  despedido = true; clearTimeout(reintento);
+  estado('Invitación cerrada', 'rojo'); $('lblMandar').hidden = true; $('cajaTextoCel').hidden = true;
+  Marcelino.trabajando(false); Marcelino.di('Esta invitación ya se cerró. Pídele a Crhis un link nuevo.', 'error', 600000);
+}
+
 function iniciarCel() {
   mostrar('cel');
-  const codigo = LS.get('compu');
+  const codigo = INVITA || LS.get('compu');
   $('cajaCodigo').hidden = !!codigo;
   $('lblMandar').hidden = !codigo;
   if (!codigo) { estado('Sin conectar', 'gris'); return; }
-  estado('Buscando la compu…', 'gris');
+  estado(INVITA ? 'Buscando a Crhis…' : 'Buscando la compu…', 'gris');
   peer = new Peer(PEER_OPC);
   peer.on('open', () => conectarACompu());
   peer.on('disconnected', () => setTimeout(() => { if (peer && !peer.destroyed) peer.reconnect(); }, 2000));
   peer.on('error', (e) => {
+    if (e.type === 'peer-unavailable' && INVITA) { estado('Crhis no está en línea', 'amar'); if (!hayEnvios()) Marcelino.di('Crhis tiene cerrado Pásalo, o el link ya venció. Avísale; yo sigo intentando.', 'piensa', 8000); programarReintento(); return; }
     if (e.type === 'peer-unavailable') { estado('Abre Pásalo en la compu', 'amar'); programarReintento(); return; }
     if (['network', 'server-error', 'socket-error', 'socket-closed'].includes(e.type)) { estado('Sin internet', 'rojo'); programarReintento(); }
   });
 }
 function conectarACompu() {
-  const codigo = LS.get('compu');
+  if (despedido) return;
+  const codigo = INVITA ? 'inv-' + INVITA.toUpperCase() : LS.get('compu');
   if (!peer || !peer.open || !codigo) return;
   if ([...conexiones].some((c) => c.open)) return;
   if (intento && !intento.open) intento.close();
@@ -576,7 +679,7 @@ function conectarACompu() {
   registrarConexion(c, () => { clearTimeout(reintento); reintento = null; });
 }
 function programarReintento(ms) {
-  if (reintento) return;
+  if (reintento || despedido) return;
   reintento = setTimeout(() => {
     reintento = null;
     if ([...conexiones].some((c) => c.open)) return;
@@ -597,13 +700,14 @@ const SALUDOS = {
   cel: ['¡Listo! Dime qué mando: fotos, videos o archivos.', 'saluda']
 };
 const AYUDA = {
+  invitado: ['Mandarle algo a Crhis', ['Toca Fotos y videos, o Archivos, y elige lo que quieras mandar.', 'No instalas nada: tus archivos van directo a la compu de Crhis.', 'Deja esta página abierta hasta que diga Listo.', 'Si no conecta, usa Wi-Fi en lugar de datos móviles.', 'Si algo falla, toca 🔁 para volver a mandarlo.']],
   inicio: ['¿Cuál me conviene?', ['¿La compu y el cel están juntos, en el mismo Wi-Fi? Usa Conexión directa: es la más rápida y no batalla con videos pesados.', '¿Están en lugares distintos, o no es tu compu? Usa Por internet.', 'En las dos, la app manda tus fotos y videos tal cual, sin comprimirlos.']],
   directa: ['Conexión directa', ['En la compu toca Abrir Pásalo, o el ícono del gatito en el escritorio. La primera vez hay que descargarlo.', 'Pon el cel y la compu en el mismo Wi-Fi.', 'Escanea el QR de la compu con la cámara del cel.', 'Si el cel no abre la página, revisa que esté en el Wi-Fi y no en datos móviles.']],
   elegir: ['¿Qué aparato es?', ['Si estás en la computadora, toca COMPU: te doy un código QR.', 'Si estás en el teléfono, toca CEL y escanea ese código.']],
-  compu: ['En la compu', ['Escanea el QR con la cámara del cel. Solo es la primera vez.', 'Toca Elegir carpeta para decirme dónde guardar lo que llegue.', 'Para mandar algo al cel, arrástralo al recuadro.', 'Deja esta página abierta mientras reparto.']],
+  compu: ['En la compu', ['Escanea el QR con la cámara del cel. Solo es la primera vez.', 'Toca Elegir carpeta para decirme dónde guardar lo que llegue.', 'Para mandar algo al cel, arrástralo al recuadro.', 'Para que otra persona te mande algo, toca Invitar a alguien y pásale el link.', 'Deja esta página abierta mientras reparto.']],
   cel: ['En el cel', ['Toca Fotos y videos, o Archivos, y elige lo que quieras mandar.', 'Los circulitos de la galería son del iPhone preparando cada foto. Si son muchas, elige de 15 en 15: mientras mando unas, escoges las otras.', 'Deja la radio prendida: así intento seguir mandando aunque bloquees el cel. Si el iPhone me detiene, al abrir sigo donde me quedé.', 'Si algo falla o lo cancelas, toca 🔁 para volver a mandarlo.', 'No cierres la app por completo hasta que diga Listo.']]
 };
-function esPapel() { return LS.get('papel'); }
+function esPapel() { return INVITA ? 'cel' : PROGRAMA ? 'compu' : LS.get('papel'); }
 function mostrar(v) {
   vistaActual = v;
   $('vistaInicio').hidden = v !== 'inicio';
@@ -614,13 +718,22 @@ function mostrar(v) {
   $('vistaCel').hidden = v !== 'cel';
   const conectada = v === 'compu' || v === 'cel';
   $('vistaLista').hidden = !conectada;
-  $('btnCambiar').hidden = !conectada;
+  $('btnCambiar').hidden = !conectada || PROGRAMA || !!INVITA;
+  if (PROGRAMA || INVITA) $('btnMostrador').hidden = true;
   if (!conectada) estado('Abierto', 'verde');
-  Marcelino.di(...SALUDOS[v]);
+  Marcelino.di(...(INVITA ? ['¡Hola! Elige tus fotos, videos o archivos y yo se los llevo a Crhis.', 'saluda'] : SALUDOS[v]));
 }
 
 function arrancar() {
   $('ver').textContent = 'v' + VERSION;
+  if (INVITA) {
+    document.body.classList.add('invitado');
+    $('titMandar').textContent = 'Mándale tus archivos a Crhis';
+    $('textoCel').placeholder = 'Texto o link para Crhis…';
+    $('notaInvitado').hidden = false;
+    return iniciarCel();
+  }
+  if (PROGRAMA) { document.body.classList.add('programa'); return iniciarCompu(); }
   // ¿Llegó desde el QR? (#c=CODIGO)
   const m = location.hash.match(/c=([A-Z0-9]{6})/i);
   if (m) {
@@ -640,6 +753,15 @@ function porInternet() {
 }
 
 Marcelino.montar($('tienda'));
+$('btnInvitar').onclick = crearInvitacion;
+$('btnInvitarInicio').hidden = esCel();
+$('btnInvitarInicio').onclick = () => { LS.set('papel', 'compu'); porInternet(); crearInvitacion(); $('cajaInvitar').scrollIntoView({ behavior: 'smooth' }); };
+$('btnInvCopiar').onclick = async () => {
+  try { await navigator.clipboard.writeText(linkInvitacion()); $('btnInvCopiar').textContent = 'Copiado ✓'; setTimeout(() => { $('btnInvCopiar').textContent = '📋 Copiar link'; }, 2500); }
+  catch (e) { prompt('Copia este link:', linkInvitacion()); }
+};
+$('btnInvCerrar').onclick = () => { if (confirm('¿Cerrar la invitación? El link dejará de servir.')) { cerrarInvitacion(); Marcelino.di('Listo, ese link ya no sirve.', 'habla'); } };
+window.addEventListener('hashchange', () => { if (/[ci]=[A-Z0-9]{6}/i.test(location.hash)) location.reload(); });
 Radio.boton($('btnRadio'));
 $('btnInternet').onclick = porInternet;
 $('btnDirecta').onclick = () => { $('directaCel').hidden = !esCel(); $('directaCompu').hidden = esCel(); mostrar('directa'); };
@@ -652,7 +774,7 @@ $('btnMostrador').onclick = () => {
   if ((hayEnvios() || recibiendo.size) && !confirm('Todavía hay paquetes en camino. ¿Salir de todos modos?')) return;
   sessionStorage.removeItem('pasalo.modo'); location.reload();
 };
-$('btnAyuda').onclick = () => ayuda(...AYUDA[vistaActual]);
+$('btnAyuda').onclick = () => ayuda(...(INVITA ? AYUDA.invitado : AYUDA[vistaActual]));
 $('btnReenviar').onclick = () => { Radio.prender(); for (const x of [...fallidos]) reenviar(x.d, x.t); };
 $('btnSoyCompu').onclick = () => { LS.set('papel', 'compu'); iniciarCompu(); };
 $('btnSoyCel').onclick = () => { LS.set('papel', 'cel'); iniciarCel(); };
@@ -699,11 +821,11 @@ window.addEventListener('drop', (e) => { e.preventDefault(); zona.classList.remo
 // Al volver a la app (cel en segundo plano), reconectar
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible') return;
-  if (esPapel() === 'cel' && LS.get('compu') && ![...conexiones].some((c) => c.open)) programarReintento();
+  if (esPapel() === 'cel' && (INVITA || LS.get('compu')) && ![...conexiones].some((c) => c.open)) programarReintento();
   if (esPapel() === 'compu') revisarPermiso();
 });
 
-if ('serviceWorker' in navigator) {
+if ('serviceWorker' in navigator && !PROGRAMA) {
   const habiaSW = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
   // Cuando llega una versión nueva, recargar una vez (si no se está pasando nada)

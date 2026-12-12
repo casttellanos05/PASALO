@@ -29,8 +29,14 @@
 ## v3.0: programa de conexión directa (`programa/`, reemplaza a `rapido/`)
 
 - Uso PERSONAL de Crhis (letrero "Paquetería personal de Crhis"). Logo = solo el gatito, sin toldo ni castillo.
-- Programa en Go, un solo ejecutable para Windows y Mac universal. Armar: `python programa/armar.py RUTA/go.exe` (Go 1.27, se baja de go.dev; no queda instalado). Salida en `descargas/` (no va al repo): se sube a GitHub Releases como `Pasalo-Windows.exe` y `Pasalo-Mac.zip`.
+- Programa en Go, un solo ejecutable para Windows y Mac universal. Armar: `python programa/armar.py RUTA/go.exe` (Go 1.27 en `.herramientas-go/go/bin/go.exe`, conservado con permiso de Crhis, fuera del repo). Salida en `descargas/` (no va al repo): se sube a GitHub Releases como `Pasalo-Windows.exe` y `Pasalo-Mac.zip`.
 - Windows: la primera vez pregunta si se instala (`%LOCALAPPDATA%/Pasalo`, ícono en escritorio, enlace `pasalo://`). `Pasalo.exe quitar` deshace. Mac: `.app` con `pasalo://` en Info.plist; sin firma de Apple y SIN probar en una Mac real.
 - Puerto 8405-8410; se apaga tras 30 min sin uso. Pruebas: variable `PASALO_PRUEBA=carpeta` (puerto 8499, solo local, sin instalar).
 - El cel reporta avance con `POST /tanda`; en la web con el mensaje `{t:'avance'}`. `Marcelino.avance(listos,total,fallas)` mueve máquina y estante.
 - Al cambiar versión: `VERSION` en `app.js`, `CACHE` en `sw.js`, `version` en `programa/main.go` y `VER` en `programa/armar.py`.
+
+## v3.1: todo en el programa + invitar
+
+- `programa/inicio.html` = pestañas Directo / Por internet / Invitar (dos iframes vivos: `/directo` = `pc.html`, `/internet/` = la misma app web embebida). `PROGRAMA` en `app.js` detecta ese caso: sin elegir aparato, sin service worker, y guarda en la carpeta del programa con `escritorLocal` (`/subir`). El QR y los links apuntan a la página pública.
+- Invitar: link `#i=` + 12 caracteres, dura 24 h o hasta cerrarlo (`pasalo.invitacion`). Usa un segundo Peer (`...inv-CODIGO`). Conexiones con `c.invitado`: solo mandan; nunca reciben archivos, textos ni avance. El invitado no guarda nada en su localStorage de conexión.
+- Por internet y las invitaciones necesitan la ventana abierta; lo directo no.

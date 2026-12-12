@@ -25,7 +25,7 @@ import (
 	"time"
 )
 
-const version = "3.0"
+const version = "3.1"
 const reserva = 500 << 20 // nunca llenar el disco por completo
 const ocioso = 30 * time.Minute
 
@@ -232,16 +232,32 @@ func atender(w http.ResponseWriter, r *http.Request) {
 		case ruta == "/":
 			p := "cel.html"
 			if esPC && !q.Has("cel") {
-				p = "pc.html"
+				p = "inicio.html"
 			}
 			w.Header().Set("X-Frame-Options", "DENY")
 			archivo(w, r, p)
+			return
+		case ruta == "/directo" && esPC:
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+			archivo(w, r, "pc.html")
+			return
+		case strings.HasPrefix(ruta, "/internet/") && esPC:
+			// La misma app de la página web; lo que comparte con el modo directo no se guarda dos veces
+			n := strings.TrimPrefix(ruta, "/internet/")
+			if n == "" {
+				n = "index.html"
+			}
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+			if _, e := fs.Stat(webEmbebida, "web/internet/"+n); e == nil {
+				n = "internet/" + n
+			}
+			archivo(w, r, n)
 			return
 		case ruta == "/pc" && esPC:
 			usar()
 			estadoPC(w)
 			return
-		case ruta != "/cel.html" && ruta != "/pc.html":
+		case !strings.HasSuffix(ruta, ".html") && !strings.HasPrefix(ruta, "/internet"):
 			if i, e := fs.Stat(webEmbebida, "web"+ruta); e == nil && !i.IsDir() {
 				archivo(w, r, ruta[1:])
 				return
@@ -328,7 +344,12 @@ func archivo(w http.ResponseWriter, r *http.Request, n string) {
 		return
 	}
 	defer f.Close()
-	http.ServeContent(w, r, n, time.Time{}, f.(io.ReadSeeker)) // responde por partes: Safari lo pide así para el audio
+	s, ok := f.(io.ReadSeeker) // una carpeta no se puede leer
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	http.ServeContent(w, r, n, time.Time{}, s) // responde por partes: Safari lo pide así para el audio
 }
 
 func estadoPC(w http.ResponseWriter) {

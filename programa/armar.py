@@ -1,12 +1,14 @@
 # Arma los programas de Windows y Mac. Uso (desde pasalo/): python programa/armar.py RUTA_DE_go.exe
 import os, shutil, struct, subprocess, sys, zipfile
 GO = os.path.abspath(sys.argv[1]); AQUI = os.path.dirname(os.path.abspath(__file__)); RAIZ = os.path.dirname(AQUI)
-WEB = os.path.join(AQUI, 'web'); SAL = os.path.join(RAIZ, 'descargas'); VER = '3.0'
+WEB = os.path.join(AQUI, 'web'); SAL = os.path.join(RAIZ, 'descargas'); VER = '3.1'
 shutil.rmtree(WEB, ignore_errors=True); os.makedirs(WEB + '/img'); os.makedirs(SAL, exist_ok=True)
-for de, a in [('programa/pc.html', 'pc.html'), ('programa/cel.html', 'cel.html'), ('app.css', 'app.css'), ('tienda.css', 'tienda.css'), ('marcelino.js', 'marcelino.js'),
+for de, a in [('programa/pc.html', 'pc.html'), ('programa/cel.html', 'cel.html'), ('programa/inicio.html', 'inicio.html'), ('app.css', 'app.css'), ('tienda.css', 'tienda.css'), ('marcelino.js', 'marcelino.js'),
               ('lib/qrcode.js', 'qrcode.js'), ('icons/icon-192.png', 'icono.png'), ('icons/gatito.png', 'gatito.png'), ('img/radio.wav', 'img/radio.wav')]:
     shutil.copy(os.path.join(RAIZ, de), os.path.join(WEB, a))
 shutil.copytree(os.path.join(RAIZ, 'img/m'), WEB + '/img/m')
+for a in ('index.html', 'app.js', 'manifest.webmanifest', 'lib/peerjs.min.js', 'lib/qrcode.js', 'icons/gatito.png', 'icons/icon-192.png', 'icons/icon-512.png'):
+    os.makedirs(os.path.dirname(f'{WEB}/internet/{a}'), exist_ok=True); shutil.copy(os.path.join(RAIZ, a), f'{WEB}/internet/{a}')
 
 def recurso_icono(ico, sal):
     """Archivo COFF (.syso) con el ícono, para que el .exe muestre al gatito."""

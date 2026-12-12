@@ -81,3 +81,11 @@ body{background:var(--fondo) radial-gradient(#f7e2b4 1.5px,transparent 1.6px) 0 
 .contador .barra i{background:#2fbf63}
 .dos{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
 .dos .grande{font-size:18px;padding:16px;margin-bottom:8px}
+
+/* Invitar y programa */
+[hidden]{display:none!important}
+.invLink{word-break:break-all;background:#fff3d9;border:2px dashed var(--borde);border-radius:12px;padding:10px 12px;font-weight:600;user-select:all;-webkit-user-select:all}
+.whats{background:#1c8a4b;color:#fff;text-align:center;text-decoration:none;display:block}
+.mediano.rojo{background:var(--rojo)}
+#cajaInvitar .filaTexto{flex-wrap:wrap}
+#cajaInvitar .filaTexto .mediano{flex:1}

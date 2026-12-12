@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Pásalo · Paquetería personal de Crhis</title><link rel="icon" href="icono.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="tienda.css"></head><body>
-<header class="top"><div class="marca"><img src="gatito.png" alt=""> <b>Pásalo · Directo</b></div><div class="lado"><div id="estado" class="estado gris">…</div><button class="btnAyuda" id="bAyuda">❓ Ayuda</button></div></header>
+<header class="top"><div class="marca"><img src="gatito.png" alt=""> <b>Conexión directa</b></div><div class="lado"><div id="estado" class="estado gris">…</div><button class="btnAyuda" id="bAyuda">❓ Ayuda</button></div></header>
 <main>
   <div id="tienda"></div>
   <div class="tarjeta contador" id="contador" hidden><div class="num"><span id="cListos">0</span> <small id="cTotal"></small></div><div class="barra"><i id="cBarra"></i></div><div id="cDet"></div></div>
@@ -23,11 +23,11 @@ const orden = (r) => fetch(r, { method: 'POST', headers: { 'X-Pasalo': '1' } }).
 let url = '', antes = null, firma = '', vel = 0, cerrado = false, primera = '';
 Marcelino.montar($('tienda'));
 Marcelino.di('¡Ruta directa abierta! Escanea el código con la cámara de tu cel.', 'saluda', 5000);
-$('bAyuda').onclick = () => ayuda('Conexión directa', ['Escanea el QR con la cámara del cel. Los dos deben estar en el mismo Wi-Fi.', 'En el cel elige fotos, videos o archivos: llegan solos a tu carpeta. La máquina va contando cuántos llegaron.', 'Para mandar algo al cel, ponlo en la carpeta PARA EL CEL.', 'Puedes cerrar esta ventana: el programa sigue recibiendo y se apaga solo a la media hora sin uso.', '¿El cel no abre la página? Permite Pásalo en el aviso de red de la compu.', '¿Va lento? Conecta los dos a la red de 5 GHz de tu módem, si tiene.']);
+$('bAyuda').onclick = () => ayuda('Conexión directa', ['Escanea el QR con la cámara del cel. Los dos deben estar en el mismo Wi-Fi.', 'En el cel elige fotos, videos o archivos: llegan solos a tu carpeta. La máquina va contando cuántos llegaron.', 'Para mandar algo al cel, ponlo en la carpeta PARA EL CEL.', 'Si cierras esta ventana, lo directo sigue llegando y el programa se apaga solo a la media hora sin uso. Por internet y las invitaciones sí necesitan la ventana abierta.', '¿El cel no abre la página? Permite Pásalo en el aviso de red de la compu.', '¿Va lento? Conecta los dos a la red de 5 GHz de tu módem, si tiene.']);
 $('bCarpeta').onclick = () => orden('carpeta');
 $('bCerrar').onclick = async () => {
   if (!confirm('¿Cerrar Pásalo en esta compu? El cel ya no podrá mandar hasta que lo abras otra vez.')) return;
-  await orden('cerrar'); cerrado = true;
+  await orden('cerrar'); cerrado = true; if (parent !== window && parent.alCerrar) parent.alCerrar();
   $('estado').textContent = 'Cerrado'; $('estado').className = 'estado gris'; Marcelino.trabajando(false); Marcelino.di('¡Hasta luego! Ya puedes cerrar esta ventana.', 'saluda', 60000);
 };
 async function ver() {

@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pásalo · Paquetería personal de Crhis</title><link rel="icon" href="gatito.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="tienda.css">
+<style>
+html,body{height:100%;margin:0}body{display:flex;flex-direction:column;overflow:hidden}
+nav{display:flex;gap:8px;justify-content:center;padding:10px 12px 0;background:#e4412f}
+nav button{display:flex;flex-direction:column;align-items:center;min-width:0;flex:0 1 250px;padding:9px 12px 8px;border-radius:14px 14px 0 0;background:#b93022;color:#fff;font-weight:800;font-size:17px;cursor:pointer}
+nav button small{font-weight:600;font-size:12.5px;opacity:.9;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+nav button[aria-selected=true]{background:#fff;color:#3d2614}
+nav button:focus-visible{outline:3px solid #ffc928;outline-offset:-4px}
+iframe{flex:1;width:100%;border:0;min-height:0}
+@media(max-width:560px){nav button{font-size:14px;padding:8px 6px}}
+</style></head><body>
+<nav role="tablist"><button role="tab" id="t0" aria-controls="directo">⚡ Directo<small>Mismo Wi-Fi</small></button><button role="tab" id="t1" aria-controls="internet">🌎 Por internet<small>Desde cualquier lugar</small></button><button role="tab" id="t2" aria-controls="internet">💌 Invitar<small>Que otro me mande</small></button></nav>
+<iframe id="directo" src="directo" title="Conexión directa"></iframe>
+<iframe id="internet" src="internet/" title="Por internet" allow="clipboard-write; screen-wake-lock" hidden></iframe>
+<script>
+const $ = (i) => document.getElementById(i), T = [0, 1, 2].map((i) => $('t' + i));
+let actual = 0;
+function ir(n) {
+  actual = n;
+  T.forEach((t, i) => t.setAttribute('aria-selected', i === n));
+  $('directo').hidden = n !== 0; $('internet').hidden = n === 0;
+  if (n) { const d = $('internet').contentDocument; if (n === 2 && d.getElementById('cajaInvitar')) d.getElementById('cajaInvitar').scrollIntoView({ block: 'center' }); else $('internet').contentWindow.scrollTo(0, 0); }
+}
+T.forEach((t, i) => { t.onclick = () => ir(i); });
+// Cada pestaña dice cómo va su parte aunque no la estés viendo
+const NOTA = ['Mismo Wi-Fi', 'Desde cualquier lugar'];
+setInterval(() => ['directo', 'internet'].forEach((f, i) => {
+  try {
+    const d = $(f).contentDocument, va = d.querySelector('.mandando'), n = d.querySelector('.pantalla b').textContent, e = d.getElementById('estado');
+    T[i].lastElementChild.textContent = va && /[1-9]/.test(n) ? '📦 ' + n : e.classList.contains('verde') && i ? '🟢 ' + e.textContent : NOTA[i];
+    if (i) { const v = d.getElementById('invSi'); T[2].lastElementChild.textContent = v && !v.hidden ? d.getElementById('invEstado').textContent : 'Que otro me mande'; }
+    if (i === (actual ? 1 : 0)) document.title = va ? n + ' · Pásalo' : 'Pásalo · Paquetería personal de Crhis';
+  } catch (e) {}
+}), 1000);
+function alCerrar() { ir(0); $('internet').remove(); document.querySelector('nav').remove(); }
+ir(0);
+</script></body></html>
