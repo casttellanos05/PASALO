@@ -8,3 +8,20 @@
 - Publicado: repo `casttellanos05/PASALO` → https://casttellanos05.github.io/PASALO/
 - **Cada entrega:** subir `CACHE` en `sw.js` y `VERSION` en `app.js`.
 - Probar local: preview `pasalo` (puerto 5192); compu en `localhost`, cel en `127.0.0.1` (orígenes distintos = localStorage distinto).
+
+## Pásalo Rápido (`rapido/`, iPhone → PC por Wi-Fi local)
+
+- Por qué: WebRTC en la PC de Crhistian topa en 2–3 MB/s aun en local; HTTP directo da >150 MB/s. El usuario usa **iPhone** y quiere **solo inalámbrico** (nada de USB).
+- Se abre con `PASALO RAPIDO.cmd` → `node rapido/servidor.cjs` (sin dependencias), puerto 8405. QR en http://localhost:8405. No va en GitHub Pages: el iPhone abre la página desde la PC.
+- Guarda en `PROYECTOS/CARGAS` (la que usa el usuario; si no existe, `Descargas/CARGAS`); lo que se ponga en `CARGAS/PARA EL CEL` aparece en el iPhone. A medias en `.a-medias`, retoma tras un corte. Reserva 500 MB de disco.
+- `rapido/clave.txt` = clave de la PC, NO subirla (está en `.gitignore`). Sin clave responde 403.
+- Los circulitos de la galería del iPhone son de iOS; la app no puede quitarlos ni recibir archivos antes de que acaben.
+
+## Paquetería Marcelino (v2.0)
+
+- Tema en `tienda.css` + `marcelino.js` (Marcelino, Radio, ayuda, Pendientes), compartidos por la web y `rapido/`.
+- Marcelino = gato de CastelKids (`Descargas/claude castelkids`, archivos `marcelito_*`), 15 cuadros. `herramientas/gorra.py` le pone la gorra de cartero y genera `img/m/` e iconos; `herramientas/radio.py` genera la música (original).
+- Al abrir pregunta: conexión directa o por internet (`sessionStorage pasalo.modo`); el QR de internet entra directo.
+- iPhone bloqueado: iOS congela las páginas; la radio (audio en bucle) ayuda a mantenerla viva, pero NO está garantizado ni probado en iPhone real. Si se congela, retoma al abrir.
+- Cancelar (✕) y volver a mandar (🔁) en ambos modos; el directo usa el mismo id por archivo (nombre+tamaño+fecha) para no duplicar y retomar aun cerrando la app.
+- v2.0 publicada el 2026-12-12.

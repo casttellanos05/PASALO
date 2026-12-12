@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Pásalo Rápido</title><link rel="apple-touch-icon" href="icono.png"><link rel="icon" href="icono.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="tienda.css"></head><body>
+<header class="top"><div class="marca"><img src="icono.png" alt=""> <b>Pásalo Rápido</b></div><div class="lado"><div id="estado" class="estado gris">Buscando la compu…</div><button class="btnAyuda" id="bAyuda">❓ Ayuda</button></div></header>
+<main>
+  <div id="tienda"></div><div class="aviso" id="pendientes" hidden></div>
+  <h2>Mandar a la compu</h2>
+  <button class="grande azul" id="bFotos">📷 Fotos y videos</button>
+  <button class="grande negro" id="bArch">📁 Archivos</button>
+  <input type="file" multiple accept="image/*,video/*" id="fotos" class="oculto"><input type="file" multiple id="arch" class="oculto">
+  <div class="aviso" id="prep" hidden>⏳ El iPhone está preparando lo que elegiste. Al terminar, se manda solo.</div>
+  <p class="sub">Puedes elegir más mientras se mandan las primeras.</p>
+  <button class="radio" id="bRadio"></button>
+  <div class="aviso resumen" id="resumen" hidden></div>
+  <button class="grande azul" id="bOtra" hidden></button>
+  <ul id="lista" class="lista"></ul>
+  <h2>De la compu para ti</h2><ul id="bajar" class="lista"></ul><p class="sub" id="nada">Nada por ahora.</p>
+</main>
+<script src="marcelino.js"></script>
+<script>
+const $ = (i) => document.getElementById(i);
+const tam = (b) => b < 1e6 ? (b / 1e3).toFixed(0) + ' KB' : b < 1e9 ? (b / 1e6).toFixed(1) + ' MB' : (b / 1e9).toFixed(2) + ' GB';
+const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+const K = (location.hash.match(/k=([a-f0-9]+)/) || [])[1] || '';   // se queda en la dirección para poder agregarla a inicio
+const A_LA_VEZ = 3;
+const fila = [], enCurso = new Set(), fallidos = new Set(); let corriendo = 0, vuelta = 0;
+Marcelino.montar($('tienda')); Radio.boton($('bRadio')); Pendientes.mostrar($('pendientes'));
+Marcelino.di('¡Ruta directa! ¿Qué llevamos a la compu?', 'saluda', 5000);
+$('bAyuda').onclick = () => ayuda('Mandar a la compu', ['Toca Fotos y videos, o Archivos, y elige lo que quieras.', 'Los circulitos de la galería son del iPhone preparando cada foto. Si son muchas, elige de 15 en 15: mientras mando unas, escoges las otras.', 'Para que el iPhone no las convierta: en la galería toca Opciones y elige Actual.', 'Deja la radio prendida: así intento seguir mandando aunque bloquees el cel. Si el iPhone me detiene, al abrir sigo donde me quedé.', 'Si algo falla o lo cancelas, toca 🔁 para volver a mandarlo.']);
+// Misma foto = mismo número de guía: si se cierra la app y la eliges otra vez, sigue donde iba
+function guia(f) {
+  const s = `${f.name}|${f.size}|${f.lastModified}`; let r = '';
+  for (let k = 0; k < 4; k++) {
+    let h = 2166136261 ^ (k * 0x9e3779b9);
+    for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); h ^= h >>> 13; }
+    r += (h >>> 0).toString(16).padStart(8, '0');
+  }
+  return r;
+}
+function boton(acc, txt, fn, c) { const b = document.createElement('button'); b.textContent = txt; if (c) b.className = c; b.onclick = fn; acc.replaceChildren(b); }
+const T = { n: 0, ok: 0, mal: 0, bytes: 0, t0: 0 };
+const cab = { 'X-Clave': K };
+async function pide(r) { const c = new AbortController(), t = setTimeout(() => c.abort(), 8000); try { return await (await fetch(r, { headers: cab, signal: c.signal })).json(); } finally { clearTimeout(t); } }
+function estado(t, c) { $('estado').textContent = t; $('estado').className = 'estado ' + c; }
+
+function nueva() { vuelta++; Object.assign(T, { n: 0, ok: 0, mal: 0, bytes: 0, t0: Date.now() }); }
+function arrancar() { while (corriendo < A_LA_VEZ && fila.length) trabajar(); }
+function formar(t) {
+  t.cancelado = false; t.vuelta = vuelta; t.li.classList.remove('mal'); t.barra.firstChild.style.width = 0; t.barra.hidden = false;
+  t.det.textContent = 'En espera · ' + tam(t.f.size); boton(t.acc, '✕', () => cancelar(t), 'quitar'); fila.push(t);
+}
+function cancelar(t) {
+  t.cancelado = true;
+  const i = fila.indexOf(t);
+  if (i >= 0) { fila.splice(i, 1); acabar(t, 'lo cancelaste'); } else if (t.x) t.x.abort();
+}
+function acabar(t, r) {
+  t.barra.hidden = true; t.acc.replaceChildren();
+  if (r === true) { T.ok++; t.det.textContent = tam(t.f.size) + ' · recibido ✓'; $('lista').append(t.li); }
+  else {
+    T.mal++; t.li.classList.add('mal'); t.det.textContent = 'No se mandó: ' + r; fallidos.add(t);
+    boton(t.acc, '🔁 Mandar', () => { Radio.prender(); otra([t]); }); $('lista').prepend(t.li);
+  }
+  pintar();
+}
+function otra(ts) {
+  if (!fila.length && !corriendo) nueva();
+  for (const t of ts) { fallidos.delete(t); if (t.vuelta === vuelta) T.mal--; else T.n++; formar(t); }
+  pintar(); arrancar();
+}
+$('bOtra').onclick = () => { Radio.prender(); otra([...fallidos]); };
+function agregar(files) {
+  files = [...files]; if (!files.length) return;
+  if (!fila.length && !corriendo) nueva();
+  Marcelino.di(files.length === 1 ? '¡Paquete recibido! Yo lo llevo.' : `¡${files.length} paquetes! Salen volando.`, 'feliz');
+  for (const f of files) {
+    const li = document.createElement('li');
+    li.innerHTML = '<div class="info"><div class="nom"></div><div class="det"></div><div class="barra"><i></i></div></div><div class="acc"></div>';
+    li.querySelector('.nom').textContent = f.name;
+    const t = { f, id: guia(f), det: li.querySelector('.det'), barra: li.querySelector('.barra'), acc: li.querySelector('.acc'), li };
+    if ([...fila, ...enCurso].some((x) => x.id === t.id)) continue;      // ya va en camino
+    for (const x of fallidos) if (x.id === t.id) { fallidos.delete(x); if (x.vuelta === vuelta) { T.mal--; T.n--; } x.li.remove(); }
+    $('lista').append(li); formar(t); T.n++;
+  }
+  pintar(); arrancar();
+}
+async function trabajar() {
+  corriendo++;
+  while (fila.length) {
+    const t = fila.shift(); enCurso.add(t);
+    const r = await mandar(t);
+    enCurso.delete(t); acabar(t, r);
+  }
+  corriendo--; pintar();
+}
+async function mandar(t) {
+  let pos = 0, vacios = 0;
+  for (;;) {
+    const r = t.cancelado ? { c: 0 } : await trozo(t, pos);
+    if (r.c !== 200 && t.cancelado) {
+      try { await fetch('cancelar?id=' + t.id, { method: 'POST', headers: cab }); } catch {}
+      return 'lo cancelaste';
+    }
+    if (r.c === 200) return true;
+    if (r.c === 507) return 'la compu ya no tiene espacio';
+    if (r.c === 403) return 'escanea otra vez el QR';
+    if (r.c === 400 || r.c === 500) return 'la compu no pudo guardarlo';
+    t.det.textContent = 'Se cortó; se retoma solo…'; Marcelino.di('Se cortó el camino. En cuanto conecte sigo donde me quedé.', 'piensa', 4000);
+    if (r.avance > 0) vacios = 0; else vacios++;
+    await espera(Math.min(5000, 500 * vacios));
+    try {
+      const e = await pide('estado?id=' + t.id);
+      if (e.listo) return true;
+      if (e.error) return 'escanea otra vez el QR';
+      estado('Conectado ✓', 'verde');
+      pos = e.tengo;
+      if (vacios > 5) return 'el iPhone ya no deja leerlo, elígelo otra vez';
+    } catch { vacios = Math.max(1, vacios - 1); estado('Buscando la compu…', 'amar'); await espera(2000); }
+  }
+}
+function trozo(t, desde) {
+  return new Promise((ok) => {
+    const x = t.x = new XMLHttpRequest(); let antes = 0, ult = Date.now();
+    const perro = setInterval(() => { if (Date.now() - ult > 30000) x.abort(); }, 3000);   // atorado: cortar y retomar
+    const fin = () => { clearInterval(perro); ok({ c: x.status, avance: antes }); };
+    x.open('POST', `subir?id=${t.id}&tam=${t.f.size}&desde=${desde}&nombre=${encodeURIComponent(t.f.name)}`);
+    x.setRequestHeader('X-Clave', K); x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = (e) => {
+      ult = Date.now(); T.bytes += e.loaded - antes; antes = e.loaded;
+      t.barra.firstChild.style.width = 100 * (desde + e.loaded) / (t.f.size || 1) + '%';
+      t.det.textContent = `Mandando… ${tam(desde + e.loaded)} de ${tam(t.f.size)}`; pintar();
+    };
+    x.onload = x.onerror = x.onabort = fin;
+    x.send(desde ? t.f.slice(desde) : t.f);      // el archivo tal cual, sin comprimir ni convertir
+  });
+}
+function pintar() {
+  const r = $('resumen'), h = T.ok + T.mal, s = (Date.now() - T.t0) / 1000, va = h < T.n; r.hidden = !T.n;
+  const firma = [vuelta, h, T.n, fallidos.size].join();
+  if (firma !== pintar.firma) {
+    pintar.firma = firma; Marcelino.trabajando(va);
+    Pendientes.guardar([...enCurso, ...fila, ...fallidos].map((t) => t.f.name));
+    $('bOtra').hidden = !fallidos.size;
+    $('bOtra').textContent = fallidos.size === 1 ? '🔁 Volver a mandar el que falló' : `🔁 Volver a mandar los ${fallidos.size} que fallaron`;
+    if (va) Radio.letrero(`Mandando ${h} de ${T.n}`);
+    else if (T.n) {
+      if (T.mal) Marcelino.di('Hubo paquetes que no llegaron. Toca «Volver a mandar» y lo intento otra vez.', 'error', 5000);
+      else Marcelino.di('¡Entregado! Todo llegó completito.', 'feliz', 5000);
+      setTimeout(() => { if (!fila.length && !corriendo) Radio.apagar(); }, 4000);
+    }
+  }
+  r.textContent = h >= T.n ? (T.mal ? `Pasaron ${T.ok} de ${T.n}. Fallaron ${T.mal}.` : `Listo: ${T.ok} de ${T.n} ✓`) : `Mandando: ${h} de ${T.n} listos` + (s > 1 ? ` · ${tam(T.bytes / s)}/s` : '');
+}
+for (const [b, i] of [['bFotos', 'fotos'], ['bArch', 'arch']]) {
+  $(b).onclick = () => { Radio.prender(); Marcelino.di('Escoge con calma. El cel prepara los paquetes y luego yo los llevo.', 'piensa', 60000); $('prep').hidden = false; $(i).click(); };
+  $(i).onchange = () => { $('prep').hidden = true; agregar($(i).files); $(i).value = ''; };
+  $(i).addEventListener('cancel', () => { $('prep').hidden = true; Marcelino.di('No pasa nada, aquí te espero.', 'habla'); if (!corriendo) Radio.apagar(); });
+}
+let vista = '';
+async function ver() {
+  if (!K) return estado('Escanea el QR de la compu', 'rojo');
+  try {
+    const l = await pide('lista');
+    if (l.error) return estado('Escanea otra vez el QR', 'rojo');
+    estado('Conectado ✓', 'verde'); $('nada').hidden = !!l.length;
+    if (JSON.stringify(l) !== vista) {
+      vista = JSON.stringify(l);
+      $('bajar').replaceChildren(...l.map((x) => { const li = document.createElement('li'), a = document.createElement('div'), c = document.createElement('div'), b = document.createElement('a'); a.className = 'info nom'; a.textContent = `${x.nombre} · ${tam(x.tam)}`; c.className = 'acc'; b.textContent = '⬇️ Guardar'; b.href = `bajar?k=${K}&n=${encodeURIComponent(x.nombre)}`; b.download = x.nombre; c.append(b); li.append(a, c); return li; }));
+    }
+  } catch { if (!corriendo) estado('Buscando la compu…', 'amar'); }
+  setTimeout(ver, 5000);
+}
+ver();
+</script></body></html>

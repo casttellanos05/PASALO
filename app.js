@@ -1,8 +1,8 @@
 /* Pásalo — pasar archivos cel <-> compu, directo entre aparatos (WebRTC / PeerJS). */
 'use strict';
-const VERSION = '1.1';
+const VERSION = '2.0';
 const PREFIJO = 'pasalo-k7c-';            // prefijo de los IDs en el servidor público de PeerJS
-const TROZO = 32 * 1024;                  // tamaño de cada pedazo que se manda
+const BLOQUE = 4 * 1024 * 1024;           // cuánto se lee del archivo / se escribe al disco de una vez
 const BUFFER_MAX = 4 * 1024 * 1024;       // no llenar más de 4 MB el canal
 const ALFABETO = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const PEER_OPC = {
@@ -26,6 +26,7 @@ const conexiones = new Set();   // conexiones abiertas
 let carpeta = null;             // FileSystemDirectoryHandle (solo compu, Chrome/Edge)
 let carpetaOk = false;
 let reintento = null;
+let intento = null;             // conexión que se está abriendo (cel)
 
 /* ---------- utilidades ---------- */
 function codigoNuevo() {
@@ -70,7 +71,11 @@ function itemNuevo({ ico, nombre, det, texto }) {
     li,
     det: (t) => { li.querySelector('.det').textContent = t; },
     progreso: (p) => { const b = li.querySelector('.barra i'); if (b) b.style.width = Math.round(p * 100) + '%'; },
-    fin: () => { const b = li.querySelector('.barra'); if (b) b.remove(); },
+    fin: () => { const b = li.querySelector('.barra'); if (b) b.remove(); li.querySelector('.acc').replaceChildren(); },
+    deNuevo: () => {
+      li.classList.remove('mal'); li.querySelector('.acc').replaceChildren();
+      if (!li.querySelector('.barra')) { const b = document.createElement('div'); b.className = 'barra'; b.innerHTML = '<i></i>'; li.querySelector('.info').append(b); }
+    },
     accion: (el) => li.querySelector('.acc').appendChild(el)
   };
 }
@@ -143,18 +148,56 @@ async function nombreLibre(nombre) {
 }
 
 /* ---------- mandar ---------- */
-const colaEnvio = [];
-let enviando = false;
+// Cada aparato del otro lado tiene su fila. Si se corta, la fila espera y se retoma donde iba.
+const destinos = new Map();     // clave -> { con, cola, activos, bombeando }
+const fallidos = new Set();     // { d, t } que se pueden volver a mandar
+const tanda = { n: 0, total: 0, listos: 0, fallas: 0, bytes: 0, inicio: 0, pinto: 0 };
+let eligiendo = false;
+
+function destino(clave) {
+  if (!destinos.has(clave)) destinos.set(clave, { con: null, cola: [], activos: new Map(), bombeando: false });
+  return destinos.get(clave);
+}
+function claveDe(c) { return esPapel() === 'cel' ? 'compu' : ((c.metadata && c.metadata.ap) || c.peer); }
+function hayEnvios() { return [...destinos.values()].some((d) => d.cola.length || d.activos.size); }
 
 function mandarArchivos(files) {
   files = Array.from(files || []);
   if (!files.length) return;
-  if (!conexiones.size) { alert(esPapel() === 'compu' ? 'Primero conecta el cel (escanea el código).' : 'No hay conexión con la compu. Abre Pásalo en la compu.'); return; }
-  for (const f of files) {
-    const it = itemNuevo({ ico: icono(f.type, f.name), nombre: f.name, det: 'En espera · ' + tam(f.size) });
-    colaEnvio.push({ f, it });
+  const ds = esPapel() === 'cel' ? [destino('compu')] : [...destinos.values()].filter((d) => d.con && d.con.open);
+  if (!ds.length) { alert('Primero conecta el cel (escanea el código).'); return; }
+  if (!hayEnvios()) tandaNueva();
+  Marcelino.di(files.length === 1 ? '¡Paquete recibido! Yo lo llevo.' : `¡${files.length} paquetes! Los acomodo y salen volando.`, 'feliz');
+  for (const d of ds) {
+    for (const f of files) {
+      const it = itemNuevo({ ico: icono(f.type, f.name), nombre: f.name, det: 'En espera · ' + tam(f.size) });
+      const t = { id: codigoNuevo() + codigoNuevo(), f, it, retomar: false, fallas: 0, tanda: tanda.n };
+      d.cola.push(t);
+      ponerCancelar(d, t);
+      tanda.total++;
+    }
+    bombear(d);
   }
-  siguienteEnvio();
+  pintarTanda(true);
+  mantenerDespierto();
+}
+function tandaNueva() { Object.assign(tanda, { n: tanda.n + 1, total: 0, listos: 0, fallas: 0, bytes: 0, inicio: Date.now() }); }
+function ponerCancelar(d, t) { const b = boton('✕', () => cancelar(d, t)); b.className = 'quitar'; b.title = 'Cancelar'; t.it.accion(b); }
+function cancelar(d, t) {
+  const i = d.cola.indexOf(t);
+  if (i >= 0) d.cola.splice(i, 1); else if (!d.activos.delete(t.id)) return;
+  if (d.con && d.con.open) d.con.send(JSON.stringify({ t: 'cancela', id: t.id }));
+  if (t.alSeguir) t.alSeguir(null);
+  falloEnvio(d, t, 'lo cancelaste');
+}
+function reenviar(d, t) {
+  for (const x of fallidos) if (x.t === t) fallidos.delete(x);
+  if (!hayEnvios()) tandaNueva();
+  if (t.tanda === tanda.n) tanda.fallas--; else { tanda.total++; t.tanda = tanda.n; }
+  Object.assign(t, { id: codigoNuevo() + codigoNuevo(), retomar: false, fallas: 0 });
+  t.it.deNuevo(); t.it.det('En espera · ' + tam(t.f.size));
+  ponerCancelar(d, t);
+  d.cola.push(t); bombear(d); pintarTanda(true); mantenerDespierto();
 }
 function mandarTexto(texto) {
   texto = (texto || '').trim();
@@ -164,92 +207,229 @@ function mandarTexto(texto) {
   itemNuevo({ ico: '💬', texto, det: 'Mandado ✓' });
   return true;
 }
-function esperaBuffer(dc) {
-  if (!dc || dc.bufferedAmount < BUFFER_MAX) return Promise.resolve();
-  return new Promise((ok) => {
-    dc.bufferedAmountLowThreshold = BUFFER_MAX / 4;
-    const fn = () => { dc.removeEventListener('bufferedamountlow', fn); ok(); };
-    dc.addEventListener('bufferedamountlow', fn);
-    setTimeout(fn, 3000);
-  });
+function pintarTanda(ya) {
+  if (!ya && Date.now() - tanda.pinto < 200) return;
+  tanda.pinto = Date.now();
+  const r = $('resumen'); r.hidden = !tanda.total;
+  const hechos = tanda.listos + tanda.fallas, acabo = hechos >= tanda.total;
+  Marcelino.trabajando(!acabo);
+  if (ya) {
+    Pendientes.guardar([...destinos.values()].flatMap((d) => [...d.activos.values(), ...d.cola]).concat([...fallidos].map((x) => x.t)).map((t) => t.f.name));
+    $('btnReenviar').hidden = !fallidos.size;
+    $('btnReenviar').textContent = fallidos.size === 1 ? '🔁 Volver a mandar el que falló' : `🔁 Volver a mandar los ${fallidos.size} que fallaron`;
+    if (!acabo) Radio.letrero(`Mandando ${hechos} de ${tanda.total}`);
+  }
+  if (acabo) {
+    if (tanda.total && tanda.avisada !== tanda.n + '/' + hechos) {
+      tanda.avisada = tanda.n + '/' + hechos;
+      if (tanda.fallas) Marcelino.di('Hubo paquetes que no llegaron. Toca «Volver a mandar» y lo intento otra vez.', 'error', 5000);
+      else Marcelino.di('¡Entregado! Todo llegó completito.', 'feliz', 5000);
+      setTimeout(() => { if (!hayEnvios()) Radio.apagar(); }, 4000);
+    }
+    r.textContent = tanda.fallas ? `Pasaron ${tanda.listos} de ${tanda.total}. Fallaron ${tanda.fallas}.` : `Listo: ${tanda.listos} de ${tanda.total} ✓`;
+    return;
+  }
+  const seg = (Date.now() - tanda.inicio) / 1000;
+  const conectado = [...destinos.values()].some((d) => d.con && d.con.open);
+  r.textContent = `Mandando: ${hechos} de ${tanda.total} listos` + (!conectado ? ' · esperando conexión…' : (seg > 1 && tanda.bytes ? ` · ${tam(tanda.bytes / seg)}/s` : ''));
 }
-async function siguienteEnvio() {
-  if (enviando) return;
-  enviando = true;
-  while (colaEnvio.length) {
-    const { f, it } = colaEnvio.shift();
-    const destinos = [...conexiones];
-    if (!destinos.length) { it.det('No se mandó: se perdió la conexión'); it.fin(); continue; }
-    const id = Math.random().toString(36).slice(2, 10);
-    try {
-      for (const c of destinos) c.send(JSON.stringify({ t: 'meta', id, nombre: f.name, tam: f.size, tipo: f.type }));
-      let mandado = 0;
-      while (mandado < f.size) {
-        const buf = await f.slice(mandado, mandado + TROZO).arrayBuffer();
-        for (const c of destinos) { await esperaBuffer(c.dataChannel); if (c.open) c.send(buf); }
-        mandado += buf.byteLength;
-        it.progreso(mandado / f.size);
-        it.det(`Mandando… ${tam(mandado)} de ${tam(f.size)}`);
-        if (!destinos.some((c) => c.open)) throw new Error('conexión cerrada');
+// Espera a que el canal se vacíe. Si en 12 s no avanza nada, la conexión está muerta: se cierra y se retoma.
+async function esperaBuffer(c) {
+  const dc = c.dataChannel;
+  let antes = dc.bufferedAmount, desde = Date.now();
+  while (c.open && dc.bufferedAmount >= BUFFER_MAX) {
+    await new Promise((ok) => {
+      dc.bufferedAmountLowThreshold = BUFFER_MAX / 2;
+      const fn = () => { clearTimeout(reloj); dc.removeEventListener('bufferedamountlow', fn); ok(); };
+      const reloj = setTimeout(fn, 1000);
+      dc.addEventListener('bufferedamountlow', fn);
+    });
+    if (dc.bufferedAmount !== antes) { antes = dc.bufferedAmount; desde = Date.now(); }
+    else if (Date.now() - desde > 12000) { c.close(); break; }
+  }
+}
+async function bombear(d) {
+  if (d.bombeando) return;
+  d.bombeando = true;
+  while (d.cola.length && d.con && d.con.open) {
+    const t = d.cola.shift();
+    d.activos.set(t.id, t);
+    try { await enviarUno(d, d.con, t); }
+    catch (e) { if (d.activos.delete(t.id)) falloEnvio(d, t, e && e.name === 'NotReadableError' ? 'el cel ya no deja leerlo, elígelo otra vez' : 'no se pudo leer'); }
+  }
+  d.bombeando = false;
+}
+async function enviarUno(d, c, t) {
+  const { f, it } = t;
+  const sigo = () => d.con === c && c.open && d.activos.get(t.id) === t;
+  let pos = 0;
+  const respuesta = t.retomar ? new Promise((ok) => { t.alSeguir = ok; setTimeout(() => ok(null), 15000); }) : null;
+  c.send(JSON.stringify({ t: 'meta', id: t.id, nombre: f.name, tam: f.size, tipo: f.type, retomar: t.retomar }));
+  if (respuesta) {
+    pos = await respuesta;
+    if (!sigo()) return;
+    if (pos === null) { c.close(); return; }   // no contestó: reconectar y volver a intentar
+  }
+  const sctp = c.peerConnection && c.peerConnection.sctp;
+  const trozo = Math.min(256 * 1024, (sctp && sctp.maxMessageSize) || 64 * 1024);
+  const leer = (p) => { const b = p < f.size ? f.slice(p, p + BLOQUE).arrayBuffer() : null; if (b) b.catch(() => {}); return b; };
+  let siguiente = leer(pos), pinto = 0;
+  while (pos < f.size) {
+    const buf = await siguiente;
+    if (!buf.byteLength) throw new Error('archivo vacío');
+    siguiente = leer(pos + buf.byteLength);    // va leyendo el que sigue mientras manda éste
+    for (let i = 0; i < buf.byteLength; i += trozo) {
+      if (c.dataChannel.bufferedAmount >= BUFFER_MAX) await esperaBuffer(c);
+      if (!sigo()) return;
+      const n = Math.min(trozo, buf.byteLength - i);
+      c.send(new Uint8Array(buf, i, n));
+      pos += n; tanda.bytes += n;
+      if (Date.now() - pinto > 200) {
+        pinto = Date.now(); it.progreso(pos / f.size); it.det(`Mandando… ${tam(pos)} de ${tam(f.size)}`); pintarTanda();
       }
-      for (const c of destinos) c.send(JSON.stringify({ t: 'fin', id }));
-      it.fin();
-      it.det(`Mandado · ${tam(f.size)} · esperando confirmación…`);
-      it.li.dataset.envio = id;
-    } catch (e) {
-      it.det('No se pudo mandar (' + e.message + ')'); it.fin();
     }
   }
-  enviando = false;
+  if (!sigo()) return;
+  c.send(JSON.stringify({ t: 'fin', id: t.id }));
+  it.progreso(1);
+  it.det(`Terminando… ${tam(f.size)}`);
+}
+function falloEnvio(d, t, motivo) {
+  t.it.fin(); t.it.li.classList.add('mal'); t.it.det('No se mandó: ' + motivo); tanda.fallas++;
+  fallidos.add({ d, t }); t.it.accion(boton('🔁 Mandar', () => { Radio.prender(); reenviar(d, t); })); pintarTanda(true);
+}
+function confirmado(d, id) {
+  const t = d.activos.get(id);
+  if (!t) return;
+  d.activos.delete(id);
+  t.it.fin(); t.it.det(`Mandado · ${tam(t.f.size)} · recibido ✓`);
+  tanda.listos++; pintarTanda(true);
+}
+function rechazado(d, id, motivo) {
+  const t = d.activos.get(id);
+  if (!t) return;
+  d.activos.delete(id);
+  if (++t.fallas < 3 && motivo === 'incompleto') { t.retomar = true; d.cola.unshift(t); bombear(d); return; }
+  falloEnvio(d, t, motivo === 'incompleto' ? 'llegó incompleto' : 'la otra parte no pudo guardarlo (¿hay espacio?)');
+}
+// Lo que no se confirmó vuelve al principio de la fila
+function cortado(d) {
+  const ts = [...d.activos.values()];
+  d.activos.clear();
+  for (const t of ts) { t.retomar = true; if (t.alSeguir) t.alSeguir(null); t.it.det('Se cortó la conexión; se retoma solo…'); }
+  d.cola.unshift(...ts);
+  if (hayEnvios()) Marcelino.di('Se cortó el camino. En cuanto conecte sigo donde me quedé.', 'piensa', 5000);
+  pintarTanda(true);
 }
 
+// Que la pantalla no se apague mientras pasa algo
+let candado = null;
+async function mantenerDespierto() {
+  if (candado || !navigator.wakeLock) return;
+  try { candado = await navigator.wakeLock.request('screen'); candado.addEventListener('release', () => { candado = null; }); } catch (e) { candado = null; }
+}
+setInterval(() => { if (candado && !hayEnvios() && !recibiendo.size) candado.release().catch(() => {}); }, 5000);
+
 /* ---------- recibir ---------- */
+const recibiendo = new Map();   // id -> archivo a medias (sobrevive a un corte)
+const recibidos = new Set();    // ids ya guardados
+
 function atenderConexion(c) {
   let cola = Promise.resolve();
   let actual = null;
-  c.on('data', (d) => { cola = cola.then(() => recibir(c, d)).catch((e) => console.error(e)); });
+  const decir = (m) => { if (c.open) c.send(JSON.stringify(m)); };
+  c.on('data', (d) => { cola = cola.then(() => recibir(d)).catch((e) => {
+    console.error(e);
+    if (actual) {
+      const a = actual; actual = null; tirar(a);
+      a.it.fin(); a.it.det('No se pudo guardar: ' + e.message);
+      decir({ t: 'error', id: a.id, motivo: 'guardar' });
+    }
+  }); });
 
-  async function recibir(c, d) {
+  async function recibir(d) {
     if (typeof d === 'string') {
       const m = JSON.parse(d);
       if (m.t === 'meta') return empezar(m);
       if (m.t === 'fin') return terminar(m);
-      if (m.t === 'ok') return confirmado(m);
+      if (m.t === 'cancela') {
+        const a = recibiendo.get(m.id);
+        if (a) { if (actual === a) actual = null; a.it.fin(); a.it.det('Lo cancelaron'); await tirar(a); }
+        return;
+      }
+      if (m.t === 'ok') return confirmado(destino(claveDe(c)), m.id);
+      if (m.t === 'error') return rechazado(destino(claveDe(c)), m.id, m.motivo);
+      if (m.t === 'sigue') { const t = destino(claveDe(c)).activos.get(m.id); if (t && t.alSeguir) t.alSeguir(m.desde); return; }
       if (m.t === 'texto') return textoRecibido(m.texto);
       return;
     }
     if (!actual) return;
-    const buf = d instanceof Blob ? await d.arrayBuffer() : (d instanceof ArrayBuffer ? d : d.buffer.slice(d.byteOffset, d.byteOffset + d.byteLength));
-    if (actual.escritor) await actual.escritor.write(buf); else actual.trozos.push(buf);
+    const buf = d instanceof Blob ? await d.arrayBuffer() : d;
+    actual.trozos.push(buf);
+    actual.junto += buf.byteLength;
     actual.llevo += buf.byteLength;
-    if (Date.now() - actual.pinto > 120 || actual.llevo === actual.tam) {
+    if (actual.junto >= BLOQUE) await vaciar(actual);
+    if (Date.now() - actual.pinto > 200) {
       actual.pinto = Date.now();
       actual.it.progreso(actual.tam ? actual.llevo / actual.tam : 1);
       actual.it.det(`Llegando… ${tam(actual.llevo)} de ${tam(actual.tam)}`);
     }
   }
+  // Deshace un archivo a medias (y el hueco vacío que dejó en la carpeta)
+  async function tirar(a) {
+    recibiendo.delete(a.id);
+    if (a.escritor) { await a.escritor.abort().catch(() => {}); await carpeta.removeEntry(a.archivo).catch(() => {}); }
+  }
+  // Junta los pedacitos y los escribe de un jalón (mucho más rápido que uno por uno)
+  async function vaciar(a) {
+    if (!a.junto) return;
+    const b = new Blob(a.trozos);
+    a.trozos = []; a.junto = 0;
+    if (a.escritor) await a.escritor.write(b); else a.partes.push(b);
+  }
   async function empezar(m) {
+    mantenerDespierto();
+    if (m.retomar) {
+      if (recibidos.has(m.id)) { actual = null; return decir({ t: 'sigue', id: m.id, desde: m.tam }); }
+      const a = recibiendo.get(m.id);
+      if (a) {
+        if (a.dueno !== c) await a.espera();    // que la conexión vieja termine de escribir
+        a.dueno = c; a.espera = () => cola;
+        if (a.llevo <= a.tam) { actual = a; return decir({ t: 'sigue', id: m.id, desde: a.llevo }); }
+      }
+    }
     const nombre = limpiarNombre(m.nombre);
     const it = itemNuevo({ ico: icono(m.tipo, nombre), nombre, det: 'Llegando…' });
-    actual = { id: m.id, nombre, tam: m.tam, tipo: m.tipo, it, llevo: 0, pinto: 0, trozos: [], escritor: null, archivo: nombre };
+    const a = { id: m.id, nombre, tam: m.tam, tipo: m.tipo, it, llevo: 0, junto: 0, pinto: 0, trozos: [], partes: [], escritor: null, archivo: nombre, dueno: c, espera: () => cola };
     if (carpeta && carpetaOk) {
       try {
-        actual.archivo = await nombreLibre(nombre);
-        const fh = await carpeta.getFileHandle(actual.archivo, { create: true });
-        actual.escritor = await fh.createWritable();
-      } catch (e) { actual.escritor = null; }
+        a.archivo = await nombreLibre(nombre);
+        const fh = await carpeta.getFileHandle(a.archivo, { create: true });
+        a.escritor = await fh.createWritable();
+      } catch (e) { a.escritor = null; a.archivo = nombre; }
     }
+    recibiendo.set(m.id, a);
+    actual = a;
+    if (m.retomar) decir({ t: 'sigue', id: m.id, desde: 0 });
   }
   async function terminar(m) {
-    const a = actual; actual = null;
+    if (recibidos.has(m.id)) return decir({ t: 'ok', id: m.id });
+    const a = actual;
     if (!a || a.id !== m.id) return;
-    a.it.fin();
+    if (a.llevo !== a.tam) {                    // nunca dar por bueno un archivo incompleto
+      actual = null;
+      if (a.llevo > a.tam) { await tirar(a); a.it.fin(); a.it.det('Llegó mal; se pide otra vez'); }
+      return decir({ t: 'error', id: a.id, motivo: 'incompleto' });
+    }
+    await vaciar(a);
     if (a.escritor) {
       await a.escritor.close();
+      a.it.fin();
       a.it.det(`Guardado en ${carpeta.name}${a.archivo !== a.nombre ? ' como ' + a.archivo : ''} · ${tam(a.tam)}`);
     } else {
-      const blob = new Blob(a.trozos, { type: a.tipo || 'application/octet-stream' });
-      a.trozos = [];
+      const blob = new Blob(a.partes, { type: a.tipo || 'application/octet-stream' });
+      a.partes = [];
+      a.it.fin();
       const url = URL.createObjectURL(blob);
       const descargar = document.createElement('a');
       descargar.href = url; descargar.download = a.nombre; descargar.textContent = '⬇️ Guardar';
@@ -272,13 +452,8 @@ function atenderConexion(c) {
         if (!esIOS()) descargar.click();
       }
     }
-    c.send(JSON.stringify({ t: 'ok', id: m.id }));
-  }
-  function confirmado(m) {
-    const li = document.querySelector(`[data-envio="${m.id}"]`);
-    if (!li) return;
-    const det = li.querySelector('.det');
-    det.textContent = det.textContent.replace(' · esperando confirmación…', '') + ' · recibido ✓';
+    recibidos.add(a.id); recibiendo.delete(a.id); actual = null;
+    decir({ t: 'ok', id: a.id });
   }
   function textoRecibido(texto) {
     const it = itemNuevo({ ico: '💬', texto, det: 'Te llegó un texto' });
@@ -294,14 +469,25 @@ function atenderConexion(c) {
 
 /* ---------- conexión ---------- */
 function registrarConexion(c, alAbrir) {
+  const soltar = () => {
+    conexiones.delete(c);
+    const d = destinos.get(claveDe(c));
+    if (d && d.con === c) { d.con = null; cortado(d); if (esPapel() === 'cel') programarReintento(300); }
+    pintarEstado();
+  };
   c.on('open', () => {
+    const d = destino(claveDe(c));
+    const vieja = d.con;
+    if (vieja && vieja !== c) { d.con = null; conexiones.delete(vieja); cortado(d); vieja.close(); }
+    d.con = c;
     conexiones.add(c);
-    if (c.dataChannel) c.dataChannel.binaryType = 'arraybuffer';
     pintarEstado();
     alAbrir && alAbrir();
+    bombear(d);
+    pintarTanda();
   });
-  c.on('close', () => { conexiones.delete(c); pintarEstado(); if (esPapel() === 'cel') programarReintento(); });
-  c.on('error', () => { conexiones.delete(c); pintarEstado(); });
+  c.on('close', soltar);
+  c.on('error', soltar);
   atenderConexion(c);
 }
 function pintarEstado() {
@@ -360,10 +546,14 @@ function conectarACompu() {
   const codigo = LS.get('compu');
   if (!peer || !peer.open || !codigo) return;
   if ([...conexiones].some((c) => c.open)) return;
-  const c = peer.connect(PREFIJO + codigo, { reliable: true, serialization: 'raw' });
+  if (intento && !intento.open) intento.close();
+  let ap = LS.get('aparato');
+  if (!ap) { ap = codigoNuevo() + codigoNuevo(); LS.set('aparato', ap); }
+  const c = intento = peer.connect(PREFIJO + codigo, { reliable: true, serialization: 'raw', metadata: { ap } });
+  if (!c) return;
   registrarConexion(c, () => { clearTimeout(reintento); reintento = null; });
 }
-function programarReintento() {
+function programarReintento(ms) {
   if (reintento) return;
   reintento = setTimeout(() => {
     reintento = null;
@@ -372,18 +562,39 @@ function programarReintento() {
     if (peer && peer.disconnected) { peer.reconnect(); }
     conectarACompu();
     programarReintento();
-  }, 4000);
+  }, ms || 8000);
 }
 
 /* ---------- pantallas ---------- */
+let vistaActual = '';
+const SALUDOS = {
+  inicio: ['¡Hola! Soy Marcelino, tu cartero. ¿Cómo mandamos tu paquete?', 'saluda', 5000],
+  directa: ['¡La ruta más rápida! Sigue estos pasos y yo llevo todo corriendo.', 'habla'],
+  elegir: ['¿Y tú desde dónde me hablas, de la compu o del cel?', 'piensa', 5000],
+  compu: ['Escanea el código con tu cel y empezamos a repartir.', 'habla'],
+  cel: ['¡Listo! Dime qué mando: fotos, videos o archivos.', 'saluda']
+};
+const AYUDA = {
+  inicio: ['¿Cuál me conviene?', ['¿La compu y el cel están juntos, en el mismo Wi-Fi? Usa Conexión directa: es la más rápida y no batalla con videos pesados.', '¿Están en lugares distintos, o no es tu compu? Usa Por internet.', 'En las dos, la app manda tus fotos y videos tal cual, sin comprimirlos.']],
+  directa: ['Conexión directa', ['En la compu abre PASALO RAPIDO, que está en la carpeta pasalo. No cierres la ventana negra.', 'Pon el cel y la compu en el mismo Wi-Fi.', 'Escanea el QR de la compu con la cámara del cel.', 'Si el cel no abre la página, revisa que esté en el Wi-Fi y no en datos móviles.']],
+  elegir: ['¿Qué aparato es?', ['Si estás en la computadora, toca COMPU: te doy un código QR.', 'Si estás en el teléfono, toca CEL y escanea ese código.']],
+  compu: ['En la compu', ['Escanea el QR con la cámara del cel. Solo es la primera vez.', 'Toca Elegir carpeta para decirme dónde guardar lo que llegue.', 'Para mandar algo al cel, arrástralo al recuadro.', 'Deja esta página abierta mientras reparto.']],
+  cel: ['En el cel', ['Toca Fotos y videos, o Archivos, y elige lo que quieras mandar.', 'Los circulitos de la galería son del iPhone preparando cada foto. Si son muchas, elige de 15 en 15: mientras mando unas, escoges las otras.', 'Deja la radio prendida: así intento seguir mandando aunque bloquees el cel. Si el iPhone me detiene, al abrir sigo donde me quedé.', 'Si algo falla o lo cancelas, toca 🔁 para volver a mandarlo.', 'No cierres la app por completo hasta que diga Listo.']]
+};
 function esPapel() { return LS.get('papel'); }
 function mostrar(v) {
+  vistaActual = v;
+  $('vistaInicio').hidden = v !== 'inicio';
+  $('vistaDirecta').hidden = v !== 'directa';
+  $('btnMostrador').hidden = v === 'inicio' || v === 'directa';
   $('vistaElegir').hidden = v !== 'elegir';
   $('vistaCompu').hidden = v !== 'compu';
   $('vistaCel').hidden = v !== 'cel';
-  $('vistaLista').hidden = v === 'elegir';
-  $('btnCambiar').hidden = v === 'elegir';
-  if (v === 'elegir') estado('Pásalo ' + VERSION, 'gris');
+  const conectada = v === 'compu' || v === 'cel';
+  $('vistaLista').hidden = !conectada;
+  $('btnCambiar').hidden = !conectada;
+  if (!conectada) estado('Abierto', 'verde');
+  Marcelino.di(...SALUDOS[v]);
 }
 
 function arrancar() {
@@ -394,12 +605,29 @@ function arrancar() {
     LS.set('papel', 'cel'); LS.set('compu', m[1].toUpperCase());
     history.replaceState(null, '', location.pathname);
   }
+  if (m) sessionStorage.setItem('pasalo.modo', 'internet');      // vino del QR: ya eligió
+  Pendientes.mostrar($('pendientes'));
+  if (sessionStorage.getItem('pasalo.modo') === 'internet') porInternet(); else mostrar('inicio');
+}
+function porInternet() {
+  sessionStorage.setItem('pasalo.modo', 'internet');
   const papel = esPapel();
   if (papel === 'compu') iniciarCompu();
   else if (papel === 'cel') iniciarCel();
   else mostrar('elegir');
 }
 
+Marcelino.montar($('tienda'));
+Radio.boton($('btnRadio'));
+$('btnInternet').onclick = porInternet;
+$('btnDirecta').onclick = () => { $('directaCel').hidden = !esCel(); $('directaCompu').hidden = esCel(); mostrar('directa'); };
+$('btnVolver').onclick = () => mostrar('inicio');
+$('btnMostrador').onclick = () => {
+  if ((hayEnvios() || recibiendo.size) && !confirm('Todavía hay paquetes en camino. ¿Salir de todos modos?')) return;
+  sessionStorage.removeItem('pasalo.modo'); location.reload();
+};
+$('btnAyuda').onclick = () => ayuda(...AYUDA[vistaActual]);
+$('btnReenviar').onclick = () => { Radio.prender(); for (const x of [...fallidos]) reenviar(x.d, x.t); };
 $('btnSoyCompu').onclick = () => { LS.set('papel', 'compu'); iniciarCompu(); };
 $('btnSoyCel').onclick = () => { LS.set('papel', 'cel'); iniciarCel(); };
 $('btnCambiar').onclick = () => {
@@ -417,8 +645,20 @@ $('btnPermiso').onclick = pedirPermiso;
 $('archivosCompu').onchange = (e) => { mandarArchivos(e.target.files); e.target.value = ''; };
 $('archivosCel').onchange = (e) => { mandarArchivos(e.target.files); e.target.value = ''; };
 $('fotosCel').onchange = (e) => { mandarArchivos(e.target.files); e.target.value = ''; };
-$('btnFotosCel').onclick = () => $('fotosCel').click();
-$('btnArchivosCel').onclick = () => $('archivosCel').click();
+function abrirSelector(id) { Radio.prender(); Marcelino.di('Escoge con calma. Tu cel prepara los paquetes y luego yo los llevo.', 'piensa', 60000); eligiendo = true; $('preparando').hidden = false; $(id).click(); }
+function cerrarSelector(e) {
+  eligiendo = false; $('preparando').hidden = true;
+  if (e.type !== 'cancel') return;
+  Marcelino.di('No pasa nada, aquí te espero.', 'habla');
+  if (!hayEnvios()) Radio.apagar();
+}
+$('btnFotosCel').onclick = () => abrirSelector('fotosCel');
+$('btnArchivosCel').onclick = () => abrirSelector('archivosCel');
+for (const id of ['fotosCel', 'archivosCel']) {
+  $(id).addEventListener('change', cerrarSelector);
+  $(id).addEventListener('cancel', cerrarSelector);
+}
+$('tipIOS').hidden = !esIOS();
 $('btnTextoCompu').onclick = () => { if (mandarTexto($('textoCompu').value)) $('textoCompu').value = ''; };
 $('btnTextoCel').onclick = () => { if (mandarTexto($('textoCel').value)) $('textoCel').value = ''; };
 $('textoCompu').onkeydown = (e) => { if (e.key === 'Enter') $('btnTextoCompu').click(); };
@@ -442,7 +682,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then((r) => r.update()).catch(() => {});
   // Cuando llega una versión nueva, recargar una vez (si no se está pasando nada)
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (habiaSW && !enviando && !sessionStorage.getItem('pasalo.recargado')) { sessionStorage.setItem('pasalo.recargado', '1'); location.reload(); }
+    if (habiaSW && !eligiendo && !hayEnvios() && !recibiendo.size && !sessionStorage.getItem('pasalo.recargado')) { sessionStorage.setItem('pasalo.recargado', '1'); location.reload(); }
   });
 }
 arrancar();

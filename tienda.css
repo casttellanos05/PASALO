@@ -1,0 +1,56 @@
+/* Paquetería Marcelino (va encima de app.css) */
+:root{--azul:#26489a;--negro:#8a4b1f;--fondo:#fff3d9;--borde:#ecd3a4;--rojo:#d6382a}
+body{background:var(--fondo) radial-gradient(#f7e2b4 1.5px,transparent 1.6px) 0 0/22px 22px;color:#3d2614}
+.top{border-bottom:3px solid #e4412f}
+.top .marca{font-size:18px}
+.lado{display:flex;gap:8px;align-items:center}
+.btnAyuda{background:#ffc928;color:#3d2614;border-radius:99px;padding:8px 12px;font-weight:700;font-size:14px;white-space:nowrap}
+
+.tienda{position:relative;border-radius:20px;overflow:hidden;background:linear-gradient(#bfe6ee,#e6f5ef);border:3px solid #8a4b1f;margin-bottom:16px}
+.toldo{height:30px;background:repeating-linear-gradient(90deg,#e4412f 0 32px,#fff6e6 32px 64px);-webkit-mask:radial-gradient(16px at 16px 14px,#000 98%,transparent) 0 0/32px 30px,linear-gradient(#000 0 0) 0 0/100% 14px no-repeat;mask:radial-gradient(16px at 16px 14px,#000 98%,transparent) 0 0/32px 30px,linear-gradient(#000 0 0) 0 0/100% 14px no-repeat}
+.letrero{width:max-content;max-width:94%;margin:4px auto 0;padding:5px 16px;background:#8a4b1f;color:#fff3d9;font-weight:800;border-radius:10px;box-shadow:0 3px 0 #5e3010}
+.local{display:flex;align-items:flex-end;gap:4px;padding:16px 12px 0}
+.marce{width:min(42%,190px);aspect-ratio:1;flex:none;transform-origin:50% 100%;cursor:pointer;margin-bottom:-6px;animation:respira 3s ease-in-out infinite}
+.globo{position:relative;align-self:center;flex:1;background:#fff;border:2px solid #3d2614;border-radius:18px;padding:12px 14px;font-weight:600;line-height:1.35;margin-bottom:12px}
+.globo::before{content:"";position:absolute;left:-10px;top:50%;width:16px;height:16px;background:#fff;border:solid #3d2614;border-width:0 0 2px 2px;transform:translateY(-50%) rotate(45deg)}
+.globo.pop{animation:pop .28s ease-out}
+.banda{position:relative;height:40px;background:#6b6f7a;border-top:5px solid #3d2614;overflow:hidden}
+.banda::after{content:"";position:absolute;inset:auto 0 0;height:8px;background:repeating-linear-gradient(90deg,#3c3f47 0 14px,#8c909c 14px 18px)}
+.banda i{position:absolute;bottom:6px;left:-40px;font-size:24px;line-height:1;font-style:normal;animation:viaja 6s linear infinite paused}
+.banda i:nth-child(1){animation-delay:-1.2s}
+.banda i:nth-child(2){animation-delay:-2.7s}
+.banda i:nth-child(3){animation-delay:-4.2s}
+.banda i:nth-child(4){animation-delay:-5.7s}
+.mandando .banda i{animation-play-state:running}
+.mandando .banda::after{animation:rueda .5s linear infinite}
+.tienda[data-acto=trabaja] .marce,.tienda[data-acto=saluda] .marce{animation:brinca .6s ease-in-out infinite}
+.tienda[data-acto=feliz] .marce{animation:brinca .45s ease-in-out infinite}
+.tienda[data-acto=error] .marce{animation:tiembla .35s linear 4}
+@keyframes respira{50%{transform:scale(1.015,.985)}}
+@keyframes brinca{0%,100%{transform:scale(1.04,.96)}45%{transform:translateY(-10px) scale(.98,1.03)}}
+@keyframes tiembla{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+@keyframes viaja{to{left:100%}}
+@keyframes rueda{to{background-position:18px 0}}
+@keyframes pop{0%{transform:scale(.9);opacity:.4}70%{transform:scale(1.03)}}
+
+.tarjeta,.lista li{border:2px solid var(--borde)}
+.servicio{display:block;width:100%;text-align:left;background:#fff;border:3px solid var(--borde);border-radius:18px;padding:16px;margin-bottom:14px;color:inherit;box-shadow:0 4px 0 var(--borde)}
+.servicio:active{transform:translateY(3px);box-shadow:0 1px 0 var(--borde)}
+.servicio .tit{display:block;font-size:21px;font-weight:700;margin-bottom:6px}
+.servicio .txt{display:block;font-size:15px;margin-top:6px}
+.servicio em{font-style:normal;background:#ffc928;border-radius:99px;padding:2px 10px;font-size:13px;font-weight:700}
+.grande{box-shadow:0 5px 0 #0003;text-decoration:none}
+.grande:active{transform:translateY(3px);box-shadow:0 2px 0 #0003}
+.pasos{padding-left:22px;margin:8px 0 14px}
+.pasos li{margin-bottom:10px}
+.radio{display:block;width:100%;background:#e3f6ea;color:#0b6b35;border-radius:12px;padding:12px;font-weight:600;font-size:15px;margin-bottom:14px}
+.radio.apagada{background:#eee5d6;color:#6b5a45}
+.lista .acc .quitar{background:#f4e6c8;color:#6b4a26}
+.lista li.mal{border-color:#e9a59d;background:#fff5f3}
+.ayuda{border:4px solid #8a4b1f;border-radius:22px;max-width:440px;width:calc(100% - 28px);background:#fffaf0;color:inherit;padding:18px;max-height:90vh;overflow:auto}
+.ayuda::backdrop{background:#3d2614b3}
+.ayuda img{width:130px;display:block;margin:-6px auto 0}
+.ayuda h2{text-align:center;font-size:21px}
+.ayuda li{margin-bottom:10px}
+@media(max-width:480px){.top{padding-left:10px;padding-right:10px;gap:6px}.estado{font-size:12px;padding:6px 9px}.marca b{font-size:16px}}
+@media(prefers-reduced-motion:reduce){.tienda *{animation:none!important}}

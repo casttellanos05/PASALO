@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Pásalo</title>
-<meta name="theme-color" content="#1f5eff">
+<meta name="theme-color" content="#e4412f">
 <meta name="description" content="Pasa fotos y archivos del cel a la compu y de la compu al cel.">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
@@ -12,14 +12,38 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Pásalo">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="tienda.css">
 </head>
 <body>
 <header class="top">
   <div class="marca"><img src="icons/icon-192.png" alt=""> <b>Pásalo</b></div>
-  <div id="estado" class="estado gris">Iniciando…</div>
+  <div class="lado"><div id="estado" class="estado gris">Iniciando…</div><button class="btnAyuda" id="btnAyuda">❓ Ayuda</button></div>
 </header>
 
 <main>
+  <div id="tienda"></div>
+  <div class="aviso" id="pendientes" hidden></div>
+
+  <!-- Mostrador: ¿cómo lo mandamos? -->
+  <section id="vistaInicio" hidden>
+    <button class="servicio" id="btnDirecta"><span class="tit">⚡ Conexión directa</span><em>La más rápida</em>
+      <span class="txt"><b>Úsala cuando</b> la compu y el cel están juntos, en el mismo Wi-Fi. Ideal para videos y muchas fotos.</span>
+      <span class="txt">Necesitas abrir <b>PASALO RAPIDO</b> en la compu.</span></button>
+    <button class="servicio" id="btnInternet"><span class="tit">🌎 Por internet</span><em>La más sencilla</em>
+      <span class="txt"><b>Úsala cuando</b> la compu y el cel están en lugares distintos, o en esa compu no tienes el programa.</span>
+      <span class="txt">Es más lenta: mejor para pocas cosas. Con datos móviles a veces no logra conectar.</span></button>
+  </section>
+
+  <section id="vistaDirecta" hidden>
+    <div class="tarjeta" id="directaCompu" hidden><h2>⚡ Conexión directa · en la compu</h2>
+      <ol class="pasos"><li>Abre la carpeta <b>PROYECTOS MIOS › pasalo</b>.</li><li>Doble clic en <b>PASALO RAPIDO</b>. Sale una ventana negra: déjala abierta.</li><li>Toca el botón de abajo y escanea el código QR con el cel.</li></ol>
+      <a class="grande azul" href="http://localhost:8405/">Ya lo abrí, ver el QR</a></div>
+    <div class="tarjeta" id="directaCel" hidden><h2>⚡ Conexión directa · en el cel</h2>
+      <ol class="pasos"><li>En la compu abre <b>PASALO RAPIDO</b> (está en la carpeta pasalo).</li><li>Revisa que el cel y la compu estén en el <b>mismo Wi-Fi</b>.</li><li>Abre la <b>cámara</b> del cel y apunta al código QR de la compu.</li><li>Toca el enlace que aparece. ¡Listo, ya puedes mandar!</li></ol>
+      <p class="sub">Tip: en esa página toca Compartir › Agregar a inicio y la próxima vez entras directo.</p></div>
+    <button class="grande negro" id="btnVolver">← Regresar al mostrador</button>
+  </section>
+
   <!-- Pantalla 1: ¿qué aparato es? -->
   <section id="vistaElegir" hidden>
     <h1>¿En qué aparato estás?</h1>
@@ -74,6 +98,9 @@
       <button class="grande azul" id="btnFotosCel">📷 Fotos y videos</button>
       <button class="grande negro" id="btnArchivosCel">📁 Archivos (PDF, Word, etc.)</button>
     </div>
+    <div class="aviso" id="preparando" hidden>⏳ Tu cel está preparando lo que elegiste. Al terminar, se manda solo.</div>
+    <button class="radio" id="btnRadio"></button>
+    <p class="sub" id="tipIOS" hidden>Para que salga más rápido y en calidad original: en la galería toca <b>Opciones</b> y elige el formato <b>Actual</b>.</p>
     <input type="file" multiple accept="image/*,video/*" id="fotosCel" class="oculto">
     <input type="file" multiple id="archivosCel" class="oculto">
     <div class="filaTexto">
@@ -84,18 +111,22 @@
 
   <section id="vistaLista" hidden>
     <h2 class="titLista">Movimientos</h2>
+    <div class="aviso resumen" id="resumen" hidden></div>
+    <button class="grande azul" id="btnReenviar" hidden></button>
     <ul id="lista" class="lista"></ul>
     <p class="sub vacio" id="vacio">Aquí aparece lo que mandes y lo que te llegue.</p>
   </section>
 </main>
 
 <footer>
-  <button class="link" id="btnCambiar">Cambiar aparato / conexión</button>
+  <button class="link" id="btnCambiar">Olvidar conexión</button>
+  <button class="link" id="btnMostrador">← Mostrador</button>
   <span class="ver" id="ver"></span>
 </footer>
 
 <script src="lib/peerjs.min.js"></script>
 <script src="lib/qrcode.js"></script>
+<script src="marcelino.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
