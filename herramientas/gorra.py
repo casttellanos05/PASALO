@@ -25,11 +25,15 @@ for e in ('espera','feliz','error'):
     ins=ins.rotate(-math.degrees(ang),resample=Image.BICUBIC).resize((L//S,L//S),Image.LANCZOS)
     capa=Image.new('RGBA',im.size); capa.paste(ins,(int(cx-L/S/2),int(cy-L/S/2))); im=Image.alpha_composite(im,capa)
     im.save(f'img/m/{e}_{k}.webp',quality=88,method=6)
-m=Image.open('img/m/feliz_4.webp').convert('RGBA')
-for s in (192,512):
-  f=Image.new('RGB',(512,512),'#ffcf4a'); d=ImageDraw.Draw(f)
-  for i in range(-1,9): d.rectangle([i*64,0,i*64+63,70],fill='#e4412f' if i%2 else '#fff6e6')
-  c=m.crop((60,10,360,310)).resize((440,440),Image.LANCZOS); f.paste(c,(36,82),c); f.resize((s,s),Image.LANCZOS).save(f'icons/icon-{s}.png')
+# Logo: solo la cara del gatito. El del cel lleva fondo liso (iOS no acepta transparencia).
+m=Image.open('img/m/feliz_4.webp').convert('RGBA').crop((78,14,348,214)); m=m.crop(m.getbbox())
+def logo(s,fondo,por):
+  f=Image.new('RGBA',(1024,1024),fondo); k=1024*por/max(m.size); c=m.resize((int(m.width*k),int(m.height*k)),Image.LANCZOS)
+  f.alpha_composite(c,((1024-c.width)//2,1024-c.height)); return f.resize((s,s),Image.LANCZOS)
+for s in (192,512): logo(s,'#fff3d9',.8).convert('RGB').save(f'icons/icon-{s}.png')
+logo(256,(0,0,0,0),1).save('icons/gatito.png')
+logo(256,(0,0,0,0),1).save('icons/gatito.ico',sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])
+logo(1024,(0,0,0,0),.92).save('icons/gatito.icns')
 o=Image.new('RGB',(1500,900),'#9cc')
 for r,e in enumerate(('espera','feliz','error')):
   for k in range(5): x=Image.open(f'img/m/{e}_{k+1}.webp').convert('RGBA').resize((300,300)); o.paste(x,(k*300,r*300),x)

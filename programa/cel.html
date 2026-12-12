@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Pásalo Rápido</title><link rel="apple-touch-icon" href="icono.png"><link rel="icon" href="icono.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="tienda.css"></head><body>
-<header class="top"><div class="marca"><img src="icono.png" alt=""> <b>Pásalo Rápido</b></div><div class="lado"><div id="estado" class="estado gris">Buscando la compu…</div><button class="btnAyuda" id="bAyuda">❓ Ayuda</button></div></header>
+<title>Pásalo · Paquetería personal de Crhis</title><meta name="apple-mobile-web-app-title" content="Pásalo Directo"><link rel="apple-touch-icon" href="icono.png"><link rel="icon" href="gatito.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="tienda.css"></head><body>
+<header class="top"><div class="marca"><img src="gatito.png" alt=""> <b>Directo</b></div><div class="lado"><div id="estado" class="estado gris">Buscando la compu…</div><button class="btnAyuda" id="bAyuda">❓ Ayuda</button></div></header>
 <main>
   <div id="tienda"></div><div class="aviso" id="pendientes" hidden></div>
   <h2>Mandar a la compu</h2>
@@ -38,15 +38,16 @@ function guia(f) {
   return r;
 }
 function boton(acc, txt, fn, c) { const b = document.createElement('button'); b.textContent = txt; if (c) b.className = c; b.onclick = fn; acc.replaceChildren(b); }
-const T = { n: 0, ok: 0, mal: 0, bytes: 0, t0: 0 };
+const T = { n: 0, ok: 0, mal: 0, bytes: 0, peso: 0, pasado: 0, t0: 0, id: '' };
 const cab = { 'X-Clave': K };
 async function pide(r) { const c = new AbortController(), t = setTimeout(() => c.abort(), 8000); try { return await (await fetch(r, { headers: cab, signal: c.signal })).json(); } finally { clearTimeout(t); } }
 function estado(t, c) { $('estado').textContent = t; $('estado').className = 'estado ' + c; }
 
-function nueva() { vuelta++; Object.assign(T, { n: 0, ok: 0, mal: 0, bytes: 0, t0: Date.now() }); }
+function nueva() { vuelta++; Object.assign(T, { n: 0, ok: 0, mal: 0, bytes: 0, peso: 0, pasado: 0, t0: Date.now(), id: [...crypto.getRandomValues(new Uint8Array(10))].map((x) => x.toString(16).padStart(2, '0')).join('') }); }
 function arrancar() { while (corriendo < A_LA_VEZ && fila.length) trabajar(); }
 function formar(t) {
-  t.cancelado = false; t.vuelta = vuelta; t.li.classList.remove('mal'); t.barra.firstChild.style.width = 0; t.barra.hidden = false;
+  if (t.vuelta !== vuelta) T.peso += t.f.size;
+  t.cancelado = false; t.vuelta = vuelta; t.va = 0; t.li.classList.remove('mal'); t.barra.firstChild.style.width = 0; t.barra.hidden = false;
   t.det.textContent = 'En espera · ' + tam(t.f.size); boton(t.acc, '✕', () => cancelar(t), 'quitar'); fila.push(t);
 }
 function cancelar(t) {
@@ -56,7 +57,8 @@ function cancelar(t) {
 }
 function acabar(t, r) {
   t.barra.hidden = true; t.acc.replaceChildren();
-  if (r === true) { T.ok++; t.det.textContent = tam(t.f.size) + ' · recibido ✓'; $('lista').append(t.li); }
+  t.va = 0;
+  if (r === true) { T.ok++; T.pasado += t.f.size; t.det.textContent = tam(t.f.size) + ' · recibido ✓'; $('lista').append(t.li); }
   else {
     T.mal++; t.li.classList.add('mal'); t.det.textContent = 'No se mandó: ' + r; fallidos.add(t);
     boton(t.acc, '🔁 Mandar', () => { Radio.prender(); otra([t]); }); $('lista').prepend(t.li);
@@ -71,6 +73,7 @@ function otra(ts) {
 $('bOtra').onclick = () => { Radio.prender(); otra([...fallidos]); };
 function agregar(files) {
   files = [...files]; if (!files.length) return;
+  $('pendientes').hidden = true;
   if (!fila.length && !corriendo) nueva();
   Marcelino.di(files.length === 1 ? '¡Paquete recibido! Yo lo llevo.' : `¡${files.length} paquetes! Salen volando.`, 'feliz');
   for (const f of files) {
@@ -79,7 +82,7 @@ function agregar(files) {
     li.querySelector('.nom').textContent = f.name;
     const t = { f, id: guia(f), det: li.querySelector('.det'), barra: li.querySelector('.barra'), acc: li.querySelector('.acc'), li };
     if ([...fila, ...enCurso].some((x) => x.id === t.id)) continue;      // ya va en camino
-    for (const x of fallidos) if (x.id === t.id) { fallidos.delete(x); if (x.vuelta === vuelta) { T.mal--; T.n--; } x.li.remove(); }
+    for (const x of fallidos) if (x.id === t.id) { fallidos.delete(x); if (x.vuelta === vuelta) { T.mal--; T.n--; T.peso -= x.f.size; } x.li.remove(); }
     $('lista').append(li); formar(t); T.n++;
   }
   pintar(); arrancar();
@@ -94,30 +97,46 @@ async function trabajar() {
   corriendo--; pintar();
 }
 async function mandar(t) {
-  let pos = 0, vacios = 0;
+  let vacios = 0;
   for (;;) {
-    const r = t.cancelado ? { c: 0 } : await trozo(t, pos);
-    if (r.c !== 200 && t.cancelado) {
+    if (t.cancelado) {
       try { await fetch('cancelar?id=' + t.id, { method: 'POST', headers: cab }); } catch {}
       return 'lo cancelaste';
     }
+    let e;
+    try { e = await pide(`estado?id=${t.id}&tam=${t.f.size}`); }
+    catch { estado('Buscando la compu…', 'amar'); t.det.textContent = 'Esperando a la compu…'; await espera(2000); continue; }
+    if (e.listo) return true;
+    if (e.error) return 'escanea otra vez el QR';
+    if (!e.cabe) return 'la compu ya no tiene espacio';
+    estado('Conectado ✓', 'verde');
+    if (t.cancelado) continue;
+    const r = await trozo(t, e.tengo > t.f.size ? 0 : e.tengo);
     if (r.c === 200) return true;
+    if (t.cancelado) continue;
     if (r.c === 507) return 'la compu ya no tiene espacio';
     if (r.c === 403) return 'escanea otra vez el QR';
     if (r.c === 400 || r.c === 500) return 'la compu no pudo guardarlo';
-    t.det.textContent = 'Se cortó; se retoma solo…'; Marcelino.di('Se cortó el camino. En cuanto conecte sigo donde me quedé.', 'piensa', 4000);
     if (r.avance > 0) vacios = 0; else vacios++;
+    if (vacios > 5) return 'el cel ya no deja leerlo, elígelo otra vez';
+    t.det.textContent = 'Se cortó; se retoma solo…'; Marcelino.di('Se cortó el camino. En cuanto conecte sigo donde me quedé.', 'piensa', 4000);
     await espera(Math.min(5000, 500 * vacios));
-    try {
-      const e = await pide('estado?id=' + t.id);
-      if (e.listo) return true;
-      if (e.error) return 'escanea otra vez el QR';
-      estado('Conectado ✓', 'verde');
-      pos = e.tengo;
-      if (vacios > 5) return 'el iPhone ya no deja leerlo, elígelo otra vez';
-    } catch { vacios = Math.max(1, vacios - 1); estado('Buscando la compu…', 'amar'); await espera(2000); }
   }
 }
+// Le cuenta a la compu cuántos son y cuántos van
+let contando = false, otraCuenta = false;
+async function contar() {
+  if (contando) { otraCuenta = true; return; }
+  contando = true;
+  do {
+    otraCuenta = false;
+    const van = T.pasado + [...enCurso].reduce((a, t) => a + (t.va || 0), 0);
+    try { await fetch(`tanda?id=${T.id}&listos=${T.ok}&total=${T.n}&fallas=${T.mal}&van=${van}&peso=${T.peso}`, { method: 'POST', headers: cab }); } catch {}
+    await espera(400);
+  } while (otraCuenta);
+  contando = false;
+}
+setInterval(() => { if (corriendo) contar(); }, 1500);
 function trozo(t, desde) {
   return new Promise((ok) => {
     const x = t.x = new XMLHttpRequest(); let antes = 0, ult = Date.now();
@@ -126,7 +145,7 @@ function trozo(t, desde) {
     x.open('POST', `subir?id=${t.id}&tam=${t.f.size}&desde=${desde}&nombre=${encodeURIComponent(t.f.name)}`);
     x.setRequestHeader('X-Clave', K); x.setRequestHeader('Content-Type', 'application/octet-stream');
     x.upload.onprogress = (e) => {
-      ult = Date.now(); T.bytes += e.loaded - antes; antes = e.loaded;
+      ult = Date.now(); t.va = desde + e.loaded; T.bytes += e.loaded - antes; antes = e.loaded;
       t.barra.firstChild.style.width = 100 * (desde + e.loaded) / (t.f.size || 1) + '%';
       t.det.textContent = `Mandando… ${tam(desde + e.loaded)} de ${tam(t.f.size)}`; pintar();
     };
@@ -138,7 +157,7 @@ function pintar() {
   const r = $('resumen'), h = T.ok + T.mal, s = (Date.now() - T.t0) / 1000, va = h < T.n; r.hidden = !T.n;
   const firma = [vuelta, h, T.n, fallidos.size].join();
   if (firma !== pintar.firma) {
-    pintar.firma = firma; Marcelino.trabajando(va);
+    pintar.firma = firma; Marcelino.trabajando(va); Marcelino.avance(T.ok, T.n, T.mal); if (T.n) contar();
     Pendientes.guardar([...enCurso, ...fila, ...fallidos].map((t) => t.f.name));
     $('bOtra').hidden = !fallidos.size;
     $('bOtra').textContent = fallidos.size === 1 ? '🔁 Volver a mandar el que falló' : `🔁 Volver a mandar los ${fallidos.size} que fallaron`;

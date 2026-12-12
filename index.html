@@ -3,11 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Pásalo</title>
+<title>Pásalo · Paquetería personal de Crhis</title>
 <meta name="theme-color" content="#e4412f">
 <meta name="description" content="Pasa fotos y archivos del cel a la compu y de la compu al cel.">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon-192.png">
+<link rel="icon" href="icons/gatito.png">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Pásalo">
@@ -16,7 +16,7 @@
 </head>
 <body>
 <header class="top">
-  <div class="marca"><img src="icons/icon-192.png" alt=""> <b>Pásalo</b></div>
+  <div class="marca"><img src="icons/gatito.png" alt=""> <b>Pásalo</b></div>
   <div class="lado"><div id="estado" class="estado gris">Iniciando…</div><button class="btnAyuda" id="btnAyuda">❓ Ayuda</button></div>
 </header>
 
@@ -28,18 +28,26 @@
   <section id="vistaInicio" hidden>
     <button class="servicio" id="btnDirecta"><span class="tit">⚡ Conexión directa</span><em>La más rápida</em>
       <span class="txt"><b>Úsala cuando</b> la compu y el cel están juntos, en el mismo Wi-Fi. Ideal para videos y muchas fotos.</span>
-      <span class="txt">Necesitas abrir <b>PASALO RAPIDO</b> en la compu.</span></button>
+      <span class="txt">La compu abre el programa Pásalo (Windows o Mac).</span></button>
     <button class="servicio" id="btnInternet"><span class="tit">🌎 Por internet</span><em>La más sencilla</em>
       <span class="txt"><b>Úsala cuando</b> la compu y el cel están en lugares distintos, o en esa compu no tienes el programa.</span>
       <span class="txt">Es más lenta: mejor para pocas cosas. Con datos móviles a veces no logra conectar.</span></button>
   </section>
 
   <section id="vistaDirecta" hidden>
-    <div class="tarjeta" id="directaCompu" hidden><h2>⚡ Conexión directa · en la compu</h2>
-      <ol class="pasos"><li>Abre la carpeta <b>PROYECTOS MIOS › pasalo</b>.</li><li>Doble clic en <b>PASALO RAPIDO</b>. Sale una ventana negra: déjala abierta.</li><li>Toca el botón de abajo y escanea el código QR con el cel.</li></ol>
-      <a class="grande azul" href="http://localhost:8405/">Ya lo abrí, ver el QR</a></div>
+    <div id="directaCompu" hidden>
+      <div class="tarjeta"><h2>⚡ Conexión directa</h2>
+        <a class="grande azul" id="btnAbrirPrograma" href="pasalo://abrir">🐱 Abrir Pásalo en esta compu</a>
+        <p class="sub" id="msgPrograma">Si el navegador pregunta, acepta abrir Pásalo. Aparece el código QR para tu cel.</p></div>
+      <div class="tarjeta" id="cajaDescarga"><h2>¿Primera vez en esta compu?</h2>
+        <p>Descarga el programa y ábrelo una vez. Después basta con el botón de arriba.</p>
+        <div class="dos">
+          <a class="grande negro" href="https://github.com/casttellanos05/PASALO/releases/latest/download/Pasalo-Windows.exe">⬇️ Para Windows</a>
+          <a class="grande negro" href="https://github.com/casttellanos05/PASALO/releases/latest/download/Pasalo-Mac.zip">⬇️ Para Mac</a></div>
+        <p class="sub"><b>Windows:</b> si sale un aviso azul, toca Más información › Ejecutar de todas formas. Si pregunta por la red, permite el acceso (también en redes públicas).</p>
+        <p class="sub"><b>Mac:</b> abre el zip y pasa Pásalo a Aplicaciones. Si no te deja abrirlo, ve a Ajustes › Privacidad y seguridad › Abrir de todos modos.</p></div></div>
     <div class="tarjeta" id="directaCel" hidden><h2>⚡ Conexión directa · en el cel</h2>
-      <ol class="pasos"><li>En la compu abre <b>PASALO RAPIDO</b> (está en la carpeta pasalo).</li><li>Revisa que el cel y la compu estén en el <b>mismo Wi-Fi</b>.</li><li>Abre la <b>cámara</b> del cel y apunta al código QR de la compu.</li><li>Toca el enlace que aparece. ¡Listo, ya puedes mandar!</li></ol>
+      <ol class="pasos"><li>En la compu abre <b>Pásalo</b> (el ícono del gatito).</li><li>Revisa que el cel y la compu estén en el <b>mismo Wi-Fi</b>.</li><li>Abre la <b>cámara</b> del cel y apunta al código QR de la compu.</li><li>Toca el enlace que aparece. ¡Listo, ya puedes mandar!</li></ol>
       <p class="sub">Tip: en esa página toca Compartir › Agregar a inicio y la próxima vez entras directo.</p></div>
     <button class="grande negro" id="btnVolver">← Regresar al mostrador</button>
   </section>

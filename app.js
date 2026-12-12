@@ -1,6 +1,6 @@
 /* Pásalo — pasar archivos cel <-> compu, directo entre aparatos (WebRTC / PeerJS). */
 'use strict';
-const VERSION = '2.0';
+const VERSION = '3.0';
 const PREFIJO = 'pasalo-k7c-';            // prefijo de los IDs en el servidor público de PeerJS
 const BLOQUE = 4 * 1024 * 1024;           // cuánto se lee del archivo / se escribe al disco de una vez
 const BUFFER_MAX = 4 * 1024 * 1024;       // no llenar más de 4 MB el canal
@@ -166,6 +166,7 @@ function mandarArchivos(files) {
   if (!files.length) return;
   const ds = esPapel() === 'cel' ? [destino('compu')] : [...destinos.values()].filter((d) => d.con && d.con.open);
   if (!ds.length) { alert('Primero conecta el cel (escanea el código).'); return; }
+  $('pendientes').hidden = true;
   if (!hayEnvios()) tandaNueva();
   Marcelino.di(files.length === 1 ? '¡Paquete recibido! Yo lo llevo.' : `¡${files.length} paquetes! Los acomodo y salen volando.`, 'feliz');
   for (const d of ds) {
@@ -212,8 +213,11 @@ function pintarTanda(ya) {
   tanda.pinto = Date.now();
   const r = $('resumen'); r.hidden = !tanda.total;
   const hechos = tanda.listos + tanda.fallas, acabo = hechos >= tanda.total;
-  Marcelino.trabajando(!acabo);
+  Marcelino.trabajando(!acabo || recibiendo.size > 0);
   if (ya) {
+    if (tanda.total) Marcelino.avance(tanda.listos, tanda.total, tanda.fallas);
+    const abiertos = [...conexiones].filter((c) => c.open);       // que el otro aparato también vea el avance
+    if (tanda.total && abiertos.length === 1) abiertos[0].send(JSON.stringify({ t: 'avance', listos: tanda.listos, total: tanda.total, fallas: tanda.fallas }));
     Pendientes.guardar([...destinos.values()].flatMap((d) => [...d.activos.values(), ...d.cola]).concat([...fallidos].map((x) => x.t)).map((t) => t.f.name));
     $('btnReenviar').hidden = !fallidos.size;
     $('btnReenviar').textContent = fallidos.size === 1 ? '🔁 Volver a mandar el que falló' : `🔁 Volver a mandar los ${fallidos.size} que fallaron`;
@@ -334,6 +338,22 @@ setInterval(() => { if (candado && !hayEnvios() && !recibiendo.size) candado.rel
 const recibiendo = new Map();   // id -> archivo a medias (sobrevive a un corte)
 const recibidos = new Set();    // ids ya guardados
 
+// Lo que viene en camino desde el otro aparato
+let ajeno = null;
+function avanceAjeno(m) {
+  const n = (x) => Math.max(0, Math.floor(+x) || 0);
+  const a = ajeno = { listos: n(m.listos), total: n(m.total), fallas: n(m.fallas) };
+  const r = $('resumen'), va = a.listos + a.fallas < a.total;
+  if (hayEnvios()) return;                                    // si también estoy mandando, se ve lo mío
+  Marcelino.avance(a.listos, a.total, a.fallas);
+  Marcelino.trabajando(va);
+  r.hidden = false;
+  r.textContent = va ? `Recibiendo: ${a.listos} de ${a.total} · faltan ${a.total - a.listos - a.fallas}` : a.fallas ? `Llegaron ${a.listos} de ${a.total}` : `Llegó todo: ${a.listos} de ${a.total} ✓`;
+  if (va) { if (!a.listos) Marcelino.di(`Vienen ${a.total} ${a.total === 1 ? 'paquete' : 'paquetes'} en camino.`, 'saluda'); }
+  else if (a.fallas) Marcelino.di('Algunos no llegaron. Desde el otro aparato se pueden volver a mandar.', 'error', 5000);
+  else Marcelino.di('¡Entregado! Ya está todo en el estante.', 'feliz', 5000);
+}
+
 function atenderConexion(c) {
   let cola = Promise.resolve();
   let actual = null;
@@ -357,6 +377,7 @@ function atenderConexion(c) {
         if (a) { if (actual === a) actual = null; a.it.fin(); a.it.det('Lo cancelaron'); await tirar(a); }
         return;
       }
+      if (m.t === 'avance') return avanceAjeno(m);
       if (m.t === 'ok') return confirmado(destino(claveDe(c)), m.id);
       if (m.t === 'error') return rechazado(destino(claveDe(c)), m.id, m.motivo);
       if (m.t === 'sigue') { const t = destino(claveDe(c)).activos.get(m.id); if (t && t.alSeguir) t.alSeguir(m.desde); return; }
@@ -474,6 +495,7 @@ function registrarConexion(c, alAbrir) {
     const d = destinos.get(claveDe(c));
     if (d && d.con === c) { d.con = null; cortado(d); if (esPapel() === 'cel') programarReintento(300); }
     pintarEstado();
+    if (ajeno && !hayEnvios() && ajeno.listos + ajeno.fallas < ajeno.total && !conexiones.size) { Marcelino.trabajando(false); Marcelino.di('Se cortó el camino. Espero a que el otro aparato vuelva.', 'piensa', 6000); }
   };
   c.on('open', () => {
     const d = destino(claveDe(c));
@@ -483,8 +505,8 @@ function registrarConexion(c, alAbrir) {
     conexiones.add(c);
     pintarEstado();
     alAbrir && alAbrir();
+    pintarTanda(true);
     bombear(d);
-    pintarTanda();
   });
   c.on('close', soltar);
   c.on('error', soltar);
@@ -576,7 +598,7 @@ const SALUDOS = {
 };
 const AYUDA = {
   inicio: ['¿Cuál me conviene?', ['¿La compu y el cel están juntos, en el mismo Wi-Fi? Usa Conexión directa: es la más rápida y no batalla con videos pesados.', '¿Están en lugares distintos, o no es tu compu? Usa Por internet.', 'En las dos, la app manda tus fotos y videos tal cual, sin comprimirlos.']],
-  directa: ['Conexión directa', ['En la compu abre PASALO RAPIDO, que está en la carpeta pasalo. No cierres la ventana negra.', 'Pon el cel y la compu en el mismo Wi-Fi.', 'Escanea el QR de la compu con la cámara del cel.', 'Si el cel no abre la página, revisa que esté en el Wi-Fi y no en datos móviles.']],
+  directa: ['Conexión directa', ['En la compu toca Abrir Pásalo, o el ícono del gatito en el escritorio. La primera vez hay que descargarlo.', 'Pon el cel y la compu en el mismo Wi-Fi.', 'Escanea el QR de la compu con la cámara del cel.', 'Si el cel no abre la página, revisa que esté en el Wi-Fi y no en datos móviles.']],
   elegir: ['¿Qué aparato es?', ['Si estás en la computadora, toca COMPU: te doy un código QR.', 'Si estás en el teléfono, toca CEL y escanea ese código.']],
   compu: ['En la compu', ['Escanea el QR con la cámara del cel. Solo es la primera vez.', 'Toca Elegir carpeta para decirme dónde guardar lo que llegue.', 'Para mandar algo al cel, arrástralo al recuadro.', 'Deja esta página abierta mientras reparto.']],
   cel: ['En el cel', ['Toca Fotos y videos, o Archivos, y elige lo que quieras mandar.', 'Los circulitos de la galería son del iPhone preparando cada foto. Si son muchas, elige de 15 en 15: mientras mando unas, escoges las otras.', 'Deja la radio prendida: así intento seguir mandando aunque bloquees el cel. Si el iPhone me detiene, al abrir sigo donde me quedé.', 'Si algo falla o lo cancelas, toca 🔁 para volver a mandarlo.', 'No cierres la app por completo hasta que diga Listo.']]
@@ -621,6 +643,10 @@ Marcelino.montar($('tienda'));
 Radio.boton($('btnRadio'));
 $('btnInternet').onclick = porInternet;
 $('btnDirecta').onclick = () => { $('directaCel').hidden = !esCel(); $('directaCompu').hidden = esCel(); mostrar('directa'); };
+$('btnAbrirPrograma').onclick = () => {
+  Marcelino.di('¡Voy por las llaves! Ya casi abre la ruta directa.', 'feliz');
+  setTimeout(() => { if (document.hasFocus()) { $('msgPrograma').textContent = '¿No se abrió? Descárgalo aquí abajo, es una sola vez.'; $('cajaDescarga').scrollIntoView({ behavior: 'smooth' }); Marcelino.di('Parece que aún no tienes el programa. Descárgalo aquí abajo.', 'piensa', 6000); } }, 4000);
+};
 $('btnVolver').onclick = () => mostrar('inicio');
 $('btnMostrador').onclick = () => {
   if ((hayEnvios() || recibiendo.size) && !confirm('Todavía hay paquetes en camino. ¿Salir de todos modos?')) return;

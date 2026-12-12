@@ -25,3 +25,12 @@
 - iPhone bloqueado: iOS congela las páginas; la radio (audio en bucle) ayuda a mantenerla viva, pero NO está garantizado ni probado en iPhone real. Si se congela, retoma al abrir.
 - Cancelar (✕) y volver a mandar (🔁) en ambos modos; el directo usa el mismo id por archivo (nombre+tamaño+fecha) para no duplicar y retomar aun cerrando la app.
 - v2.0 publicada el 2026-12-12.
+
+## v3.0: programa de conexión directa (`programa/`, reemplaza a `rapido/`)
+
+- Uso PERSONAL de Crhis (letrero "Paquetería personal de Crhis"). Logo = solo el gatito, sin toldo ni castillo.
+- Programa en Go, un solo ejecutable para Windows y Mac universal. Armar: `python programa/armar.py RUTA/go.exe` (Go 1.27, se baja de go.dev; no queda instalado). Salida en `descargas/` (no va al repo): se sube a GitHub Releases como `Pasalo-Windows.exe` y `Pasalo-Mac.zip`.
+- Windows: la primera vez pregunta si se instala (`%LOCALAPPDATA%/Pasalo`, ícono en escritorio, enlace `pasalo://`). `Pasalo.exe quitar` deshace. Mac: `.app` con `pasalo://` en Info.plist; sin firma de Apple y SIN probar en una Mac real.
+- Puerto 8405-8410; se apaga tras 30 min sin uso. Pruebas: variable `PASALO_PRUEBA=carpeta` (puerto 8499, solo local, sin instalar).
+- El cel reporta avance con `POST /tanda`; en la web con el mensaje `{t:'avance'}`. `Marcelino.avance(listos,total,fallas)` mueve máquina y estante.
+- Al cambiar versión: `VERSION` en `app.js`, `CACHE` en `sw.js`, `version` en `programa/main.go` y `VER` en `programa/armar.py`.

@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Pásalo · Paquetería personal de Crhis</title><link rel="icon" href="icono.png"><link rel="stylesheet" href="app.css"><link rel="stylesheet" href="tienda.css"></head><body>
+<header class="top"><div class="marca"><img src="gatito.png" alt=""> <b>Pásalo · Directo</b></div><div class="lado"><div id="estado" class="estado gris">…</div><button class="btnAyuda" id="bAyuda">❓ Ayuda</button></div></header>
+<main>
+  <div id="tienda"></div>
+  <div class="tarjeta contador" id="contador" hidden><div class="num"><span id="cListos">0</span> <small id="cTotal"></small></div><div class="barra"><i id="cBarra"></i></div><div id="cDet"></div></div>
+  <div class="tarjeta"><h2>Escanea con la cámara del cel</h2><div id="qr" class="qr"></div>
+    <p class="sub" id="dir" style="text-align:center"></p>
+    <p class="sub">El cel y la compu deben estar en el mismo Wi-Fi.</p></div>
+  <div class="tarjeta"><h2>Se guarda en</h2><p id="carpeta" style="word-break:break-all"></p><p id="libre" class="sub"></p>
+    <button class="mediano" id="bCarpeta">📁 Abrir la carpeta</button>
+    <p class="sub" style="margin-top:12px">Para mandar algo <b>al cel</b>, ponlo en la carpeta <b>PARA EL CEL</b> que está ahí adentro.</p></div>
+  <h2 id="cuantos">Recibidos</h2><ul id="lista" class="lista"></ul>
+</main>
+<footer><button class="link" id="bCerrar">Cerrar Pásalo</button><span class="ver" id="ver"></span></footer>
+<script src="qrcode.js"></script><script src="marcelino.js"></script>
+<script>
+const $ = (i) => document.getElementById(i);
+const tam = (b) => b < 1e6 ? (b / 1e3).toFixed(0) + ' KB' : b < 1e9 ? (b / 1e6).toFixed(1) + ' MB' : (b / 1e9).toFixed(2) + ' GB';
+const rato = (s) => s < 60 ? `${Math.max(1, Math.round(s))} s` : `${Math.round(s / 60)} min`;
+const orden = (r) => fetch(r, { method: 'POST', headers: { 'X-Pasalo': '1' } }).catch(() => {});
+let url = '', antes = null, firma = '', vel = 0, cerrado = false, primera = '';
+Marcelino.montar($('tienda'));
+Marcelino.di('¡Ruta directa abierta! Escanea el código con la cámara de tu cel.', 'saluda', 5000);
+$('bAyuda').onclick = () => ayuda('Conexión directa', ['Escanea el QR con la cámara del cel. Los dos deben estar en el mismo Wi-Fi.', 'En el cel elige fotos, videos o archivos: llegan solos a tu carpeta. La máquina va contando cuántos llegaron.', 'Para mandar algo al cel, ponlo en la carpeta PARA EL CEL.', 'Puedes cerrar esta ventana: el programa sigue recibiendo y se apaga solo a la media hora sin uso.', '¿El cel no abre la página? Permite Pásalo en el aviso de red de la compu.', '¿Va lento? Conecta los dos a la red de 5 GHz de tu módem, si tiene.']);
+$('bCarpeta').onclick = () => orden('carpeta');
+$('bCerrar').onclick = async () => {
+  if (!confirm('¿Cerrar Pásalo en esta compu? El cel ya no podrá mandar hasta que lo abras otra vez.')) return;
+  await orden('cerrar'); cerrado = true;
+  $('estado').textContent = 'Cerrado'; $('estado').className = 'estado gris'; Marcelino.trabajando(false); Marcelino.di('¡Hasta luego! Ya puedes cerrar esta ventana.', 'saluda', 60000);
+};
+async function ver() {
+  if (cerrado) return;
+  try {
+    const d = await (await fetch('pc')).json(), t = Date.now();
+    if (cerrado) return;
+    $('ver').textContent = 'v' + d.version;
+    const u = d.ips.length ? `http://${d.ips[0]}:${d.puerto}/#k=${d.clave}` : 'no';
+    if (u !== url) {
+      url = u; $('qr').innerHTML = ''; $('dir').textContent = u === 'no' ? 'La compu no está conectada a ningún Wi-Fi.' : `${d.ips[0]}:${d.puerto}`;
+      if (u !== 'no') { const q = qrcode(0, 'M'); q.addData(u); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); }
+    }
+    $('carpeta').textContent = d.carpeta;
+    $('libre').textContent = 'Espacio libre: ' + tam(d.libre);
+    if (antes) { const v = Math.max(0, d.bytes - antes.b) / ((t - antes.t) / 1000); vel = vel ? vel * .6 + v * .4 : v; }
+    antes = { b: d.bytes, t };
+    // Avance del envío que reporta el cel
+    const a = d.tanda, va = a.total > 0 && a.listos + a.fallas < a.total, callado = va && !d.activos && d.calla > 8;
+    $('estado').textContent = d.activos ? 'Recibiendo' : callado ? 'Esperando al cel' : 'Listo para recibir';
+    $('estado').className = 'estado ' + (d.activos || callado ? 'amar' : 'verde');
+    Marcelino.trabajando(d.activos > 0 || (va && !callado));
+    Marcelino.avance(a.listos, a.total, a.fallas);
+    $('contador').hidden = !a.total;
+    if (a.total) {
+      $('cListos').textContent = a.listos; $('cTotal').textContent = `de ${a.total} ${a.total === 1 ? 'paquete' : 'paquetes'}`;
+      $('cBarra').style.width = 100 * (a.peso ? Math.min(1, a.van / a.peso) : a.listos / a.total) + '%';
+      const falta = a.peso - a.van;
+      $('cDet').textContent = callado ? `Faltan ${a.total - a.listos - a.fallas}. El cel se detuvo: ábrelo para continuar.`
+        : va ? `${tam(a.van)} de ${tam(a.peso)} · ${tam(vel)}/s` + (vel > 1e5 ? ` · faltan unos ${rato(falta / vel)}` : '')
+        : a.fallas ? `${a.fallas} no llegaron. En el cel toca «Volver a mandar».` : `¡Todo llegó! ${tam(a.peso)} en total ✓`;
+    }
+    document.title = va ? `${a.listos}/${a.total} · Pásalo` : 'Pásalo · Paquetería personal de Crhis';
+    const f = [a.id, a.total, va, callado, a.fallas].join();
+    if (f !== firma) {
+      if (firma && a.total) {
+        if (callado) Marcelino.di('El cel se quedó callado. Desbloquéalo y sigo donde iba.', 'piensa', 6000);
+        else if (va) Marcelino.di(`Vienen ${a.total} ${a.total === 1 ? 'paquete' : 'paquetes'} en camino. Los acomodo en el estante.`, 'saluda');
+        else if (a.fallas) Marcelino.di('Algunos paquetes no llegaron. Mándalos otra vez desde el cel.', 'error', 6000);
+        else Marcelino.di('¡Entregado! Ya está todo en tu carpeta.', 'feliz', 6000);
+      }
+      firma = f;
+    }
+    const l = d.ultimos.length + '|' + (d.ultimos[0] || {}).nombre;
+    if (l !== primera) {
+      primera = l; $('cuantos').textContent = `Recibidos (${d.ultimos.length})`;
+      $('lista').replaceChildren(...d.ultimos.map((x) => { const li = document.createElement('li'), a = document.createElement('div'), b = document.createElement('div'); a.className = 'info nom'; a.textContent = x.nombre; b.className = 'det'; b.textContent = tam(x.tam) + ' ✓'; li.append(a, b); return li; }));
+    }
+  } catch {
+    if (cerrado) return;
+    $('estado').textContent = 'Apagado'; $('estado').className = 'estado rojo'; antes = null;
+    Marcelino.trabajando(false); Marcelino.di('El programa se apagó. Ábrelo otra vez con el ícono del gatito.', 'error');
+  }
+  setTimeout(ver, 1000);
+}
+ver();
+</script></body></html>
