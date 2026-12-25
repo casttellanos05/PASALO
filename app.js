@@ -1,6 +1,6 @@
 /* Pásalo — pasar archivos cel <-> compu, directo entre aparatos (WebRTC / PeerJS). */
 'use strict';
-const VERSION = '3.1';
+const VERSION = '3.2';
 const SITIO = 'https://casttellanos05.github.io/PASALO/';
 // Dentro del programa de la compu esta misma página vive en /internet/ y guarda directo en la carpeta del programa
 const PROGRAMA = location.hostname === 'localhost' && location.pathname.startsWith('/internet/');

@@ -1,0 +1,22 @@
+const { path, fs, crypto, HF, esp, texto, elegir, conecta, listo, invitar, ok, correr } = require('./base.cjs');
+correr('internet', async ({ D, mk, fotos, video, U }) => {
+  const pc = await mk(), cel = await mk(true);
+  await cel.goto(U); await cel.click('#btnDirecta'); ok('directa en cel', await cel.isVisible('#directaCel') && !await cel.isVisible('#directaCompu'));
+  await pc.goto(U); await pc.click('#btnDirecta'); ok('directa en compu', await pc.isVisible('#directaCompu')); await pc.click('#btnVolver'); await pc.click('#btnInternet'); await pc.click('#btnSoyCompu');
+  await pc.evaluate(async () => { carpeta = await (await navigator.storage.getDirectory()).getDirectoryHandle('CARGAS', { create: true }); carpetaOk = true; });
+  await pc.waitForFunction(() => peer && peer.open, null, { timeout: 30000 });
+  await cel.goto('about:blank'); await cel.goto(U + '#c=' + await texto(pc, '#codigoCompu')); await conecta(cel); ok('QR conecta', true);
+  const huella = (n) => pc.evaluate(async (n) => { try { const x = await (await carpeta.getFileHandle(n)).getFile(); return [...new Uint8Array(await crypto.subtle.digest('SHA-256', await x.arrayBuffer()))].map((v) => v.toString(16).padStart(2, '0')).join(''); } catch (e) { return e.name; } }, n);
+  await elegir(cel, '#btnFotosCel', [video]); await esp(1500); ok('radio suena', await cel.evaluate(() => Radio.suena()));
+  await cel.evaluate(() => [...conexiones].forEach((c) => c.close())); await listo(cel, 1); ok('corte y retoma identico', await huella('video.mov') === HF(video));
+  await elegir(cel, '#btnFotosCel', [video]); await esp(1000); await cel.click('#lista li .quitar'); await esp(4000);
+  ok('cancelar', /cancelaste/.test(await texto(cel, '#lista li .det')) && await huella('video (1).mov') === 'NotFoundError'); await cel.click('#btnReenviar'); await listo(cel, 1); ok('reenviado identico', await huella('video (1).mov') === HF(video));
+  await elegir(cel, '#btnArchivosCel', fotos); await listo(cel, 12); await esp(600); ok('compu marca 12/12', await texto(pc, '.pantalla b') === '12/12');
+  let n = 0; for (const f of fotos) n += await huella(path.basename(f)) === HF(f); ok('12 identicas', n === 12, n);
+  const link = await invitar(pc), inv = await mk(true); await inv.goto(link); await conecta(inv);
+  const f2 = [0, 1].map((i) => { const f = `${D}/inv${i}.jpg`; fs.writeFileSync(f, crypto.randomBytes(5e5)); return f; });
+  await elegir(inv, '#btnFotosCel', f2); await listo(inv, 2); ok('invitado entrega identico', await huella('inv0.jpg') === HF(f2[0]) && await huella('inv1.jpg') === HF(f2[1]));
+  const antes = await inv.locator('#lista li').count(); await pc.setInputFiles('#archivosCompu', fotos.slice(0, 1)); await listo(pc, 1); ok('compu a cel', true);
+  await pc.fill('#textoCompu', 'secreto'); await pc.click('#btnTextoCompu'); await cel.waitForFunction(() => /secreto/.test(document.getElementById('lista').textContent), null, { timeout: 9000 }); await esp(1200); ok('invitado NO recibe lo mio', await inv.locator('#lista li').count() === antes);
+  await pc.click('#btnInvCerrar'); await inv.waitForFunction(() => /cerrada/.test(document.getElementById('estado').textContent), null, { timeout: 9000 }); await inv.reload(); await esp(4000); ok('link cerrado no conecta', /no está en línea/.test(await texto(inv, '#estado')));
+});

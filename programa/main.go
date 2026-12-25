@@ -3,6 +3,7 @@
 package main
 
 import (
+	"archive/zip"
 	"crypto/rand"
 	"crypto/subtle"
 	"embed"
@@ -25,7 +26,7 @@ import (
 	"time"
 )
 
-const version = "3.1"
+const version = "3.2"
 const reserva = 500 << 20 // nunca llenar el disco por completo
 const ocioso = 30 * time.Minute
 
@@ -33,6 +34,7 @@ const ocioso = 30 * time.Minute
 var webEmbebida embed.FS
 
 type subida struct {
+	salida bool // va de la compu al cel
 	cortar func()
 	fin    chan struct{}
 }
@@ -50,6 +52,14 @@ type recibido struct {
 	Tam    int64  `json:"tam"`
 }
 
+// Un archivo de PARA EL CEL y cómo va su entrega
+type paquete struct {
+	Nombre string `json:"nombre"`
+	Tam    int64  `json:"tam"`
+	Listo  bool   `json:"listo"`
+	Van    int64  `json:"van,omitempty"`
+}
+
 var (
 	carpeta, paraCel, parciales, clave string
 	puerto                             int
@@ -61,6 +71,10 @@ var (
 	tandaHoy  tanda
 	bytesTot  atomic.Int64
 	ultimoUso atomic.Int64
+	celVisto  atomic.Int64
+	bajando   = map[string]*atomic.Int64{} // nombre -> bytes que lleva el cel
+	saliendo  atomic.Int64                 // descargas abiertas
+	entregado = map[string]int64{}         // nombre -> tamaño ya recibido por el cel
 	idBien    = regexp.MustCompile(`^[a-z0-9]{16,64}$`)
 	raros     = regexp.MustCompile(`[\\/:*?"<>|\x00-\x1f]`)
 	reservado = regexp.MustCompile(`(?i)^(con|prn|aux|nul|com\d|lpt\d)(\.|$)`)
@@ -136,7 +150,7 @@ func vigilar() {
 		mu.Lock()
 		n := len(activos)
 		mu.Unlock()
-		if n == 0 && time.Since(time.Unix(ultimoUso.Load(), 0)) > ocioso {
+		if n == 0 && saliendo.Load() == 0 && time.Since(time.Unix(ultimoUso.Load(), 0)) > ocioso {
 			os.Exit(0)
 		}
 	}
@@ -179,6 +193,14 @@ func carpetas(probar string) error {
 	for _, d := range []string{paraCel, parciales, conf} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			return err
+		}
+	}
+	// Envíos a medias que nadie retomó en una semana
+	if es, e := os.ReadDir(parciales); e == nil {
+		for _, x := range es {
+			if i, e := x.Info(); e == nil && time.Since(i.ModTime()) > 7*24*time.Hour {
+				os.Remove(filepath.Join(parciales, x.Name()))
+			}
 		}
 	}
 	// Clave fija de esta compu: sin ella nadie más del Wi-Fi puede entrar
@@ -271,6 +293,21 @@ func atender(w http.ResponseWriter, r *http.Request) {
 			abrir(carpeta)
 			responder(w, 200, m{"listo": true})
 			return
+		case "/quitar": // borra copias de PARA EL CEL, una o todas
+			mal := 0
+			for _, p := range paquetes() {
+				if q.Has("todo") || p.Nombre == q.Get("n") {
+					if os.Remove(filepath.Join(paraCel, p.Nombre)) != nil {
+						mal++
+						continue
+					}
+					mu.Lock()
+					delete(entregado, p.Nombre)
+					mu.Unlock()
+				}
+			}
+			responder(w, 200, m{"listo": mal == 0})
+			return
 		case "/cerrar":
 			responder(w, 200, m{"listo": true})
 			go func() { time.Sleep(300 * time.Millisecond); os.Exit(0) }()
@@ -310,14 +347,14 @@ func atender(w http.ResponseWriter, r *http.Request) {
 		mu.Unlock()
 		responder(w, 200, m{"listo": true})
 	case "GET/lista":
-		lista := []recibido{}
-		es, _ := os.ReadDir(paraCel)
-		for _, e := range es {
-			if i, err := e.Info(); err == nil && i.Mode().IsRegular() && !strings.HasPrefix(e.Name(), ".") && !strings.EqualFold(e.Name(), "desktop.ini") && !strings.EqualFold(e.Name(), "thumbs.db") {
-				lista = append(lista, recibido{e.Name(), i.Size()})
-			}
+		celVisto.Store(time.Now().Unix())
+		lista := paquetes()
+		for i := range lista {
+			lista[i].Van = 0
 		}
 		responder(w, 200, lista)
+	case "GET/todo":
+		bajarTodo(w)
 	case "GET/bajar":
 		n := q.Get("n")
 		f := filepath.Join(paraCel, n)
@@ -326,13 +363,134 @@ func atender(w http.ResponseWriter, r *http.Request) {
 			responder(w, 404, m{"error": "no está"})
 			return
 		}
-		w.Header().Set("Content-Type", "application/octet-stream")
-		w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(n))
-		http.ServeFile(w, r, f)
+		tipo := fotos[strings.ToLower(filepath.Ext(n))]
+		if q.Has("ver") && tipo != "" {
+			w.Header().Set("Content-Type", tipo) // solo fotos se abren en la página
+		} else {
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Disposition", "attachment; filename*=UTF-8''"+url.PathEscape(n))
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		a, err := os.Open(f)
+		if err != nil {
+			responder(w, 404, m{"error": "no está"})
+			return
+		}
+		defer a.Close()
+		s := salir(w, n)
+		defer s.fin()
+		http.ServeContent(s, r, "", i.ModTime(), a)
+		// Entregado = salió hasta el último byte (de corrido o retomando la descarga)
+		if !s.mal && s.van.Load() > 0 && (s.codigo == 200 && s.van.Load() == i.Size() || s.codigo == 206 && strings.HasSuffix(s.Header().Get("Content-Range"), fmt.Sprintf("-%d/%d", i.Size()-1, i.Size()))) || i.Size() == 0 {
+			marcar(n, i.Size())
+		}
 	default:
 		responder(w, 404, m{"error": "no existe"})
 	}
 }
+
+var fotos = map[string]string{".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".gif": "image/gif", ".webp": "image/webp", ".heic": "image/heic", ".heif": "image/heif"}
+
+func marcar(n string, tam int64) { mu.Lock(); entregado[n] = tam; mu.Unlock() }
+
+// Cuenta lo que el cel va bajando
+type salida struct {
+	http.ResponseWriter
+	van    *atomic.Int64
+	codigo int
+	mal    bool
+	fin    func()
+}
+
+func salir(w http.ResponseWriter, n string) *salida {
+	s := &salida{ResponseWriter: w, van: new(atomic.Int64), codigo: 200}
+	mu.Lock()
+	bajando[n] = s.van
+	mu.Unlock()
+	saliendo.Add(1)
+	s.fin = func() {
+		usar()
+		saliendo.Add(-1)
+		mu.Lock()
+		if bajando[n] == s.van {
+			delete(bajando, n)
+		}
+		mu.Unlock()
+	}
+	return s
+}
+func (s *salida) WriteHeader(c int) { s.codigo = c; s.ResponseWriter.WriteHeader(c) }
+func (s *salida) Write(b []byte) (int, error) {
+	n, e := s.ResponseWriter.Write(b)
+	s.van.Add(int64(n))
+	if e != nil {
+		s.mal = true
+	}
+	return n, e
+}
+
+// Lo que hay en PARA EL CEL, lo haya puesto la página o la persona
+func paquetes() []paquete {
+	lista := []paquete{}
+	es, _ := os.ReadDir(paraCel)
+	mu.Lock()
+	defer mu.Unlock()
+	for _, e := range es {
+		if i, err := e.Info(); err == nil && i.Mode().IsRegular() && !strings.HasPrefix(e.Name(), ".") && !strings.EqualFold(e.Name(), "desktop.ini") && !strings.EqualFold(e.Name(), "thumbs.db") {
+			t, ok := entregado[e.Name()]
+			p := paquete{Nombre: e.Name(), Tam: i.Size(), Listo: ok && t == i.Size()}
+			if v := bajando[e.Name()]; v != nil {
+				p.Van = v.Load()
+			}
+			lista = append(lista, p)
+		}
+	}
+	return lista
+}
+
+// Todo junto en un zip sin comprimir (se arma al vuelo, no ocupa disco)
+func bajarTodo(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", `attachment; filename="Paquetes de la compu.zip"`)
+	saliendo.Add(1)
+	defer saliendo.Add(-1)
+	z := zip.NewWriter(w)
+	van := []paquete{}
+	for _, p := range paquetes() {
+		err := func() error {
+			f, err := os.Open(filepath.Join(paraCel, p.Nombre))
+			if err != nil {
+				return err
+			}
+			defer f.Close()
+			i, err := f.Stat()
+			if err != nil {
+				return err
+			}
+			d, err := z.CreateHeader(&zip.FileHeader{Name: p.Nombre, Method: zip.Store, Modified: i.ModTime()})
+			if err != nil {
+				return err
+			}
+			s := salir(w, p.Nombre)
+			defer s.fin()
+			p.Tam, err = io.Copy(io.MultiWriter(d, avance{s.van}), f)
+			return err
+		}()
+		if err != nil {
+			panic(http.ErrAbortHandler) // que el cel vea una descarga fallida, no un zip incompleto
+		}
+		van = append(van, p)
+	}
+	if z.Close() == nil {
+		for _, p := range van {
+			marcar(p.Nombre, p.Tam)
+		}
+	}
+}
+
+type avance struct{ n *atomic.Int64 }
+
+func (a avance) Write(b []byte) (int, error) { a.n.Add(int64(len(b))); return len(b), nil }
 
 func archivo(w http.ResponseWriter, r *http.Request, n string) {
 	tipos := map[string]string{".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8", ".png": "image/png", ".webp": "image/webp", ".wav": "audio/wav"}
@@ -365,10 +523,17 @@ func estadoPC(w http.ResponseWriter) {
 			ips = append(ips, n.IP.String())
 		}
 	}
+	salen := paquetes()
 	mu.Lock()
 	defer mu.Unlock()
-	responder(w, 200, m{"ips": ips, "puerto": puerto, "clave": clave, "carpeta": carpeta, "libre": libre(carpeta), "bytes": bytesTot.Load(),
-		"activos": len(activos), "ultimos": ultimos, "tanda": tandaHoy, "calla": int(time.Since(tandaHoy.visto).Seconds()), "version": version})
+	entran := 0
+	for _, a := range activos {
+		if !a.salida {
+			entran++
+		}
+	}
+	responder(w, 200, m{"paraCel": salen, "cel": time.Now().Unix()-celVisto.Load() < 12 || saliendo.Load() > 0, "ips": ips, "puerto": puerto, "clave": clave, "carpeta": carpeta, "libre": libre(carpeta), "bytes": bytesTot.Load(),
+		"activos": entran, "ultimos": ultimos, "tanda": tandaHoy, "calla": int(time.Since(tandaHoy.visto).Seconds()), "version": version})
 }
 
 func cabe(falta int64) bool { l := libre(carpeta); return l < 0 || l-falta > reserva }
@@ -406,7 +571,11 @@ func subir(w http.ResponseWriter, r *http.Request, id string, q url.Values) {
 		responder(w, 200, m{"listo": true})
 		return
 	}
-	a := &subida{cortar: func() { http.NewResponseController(w).SetReadDeadline(time.Unix(1, 0)) }, fin: make(chan struct{})}
+	destino, alCel := carpeta, q.Get("para") == "cel"
+	if alCel {
+		destino = paraCel
+	}
+	a := &subida{salida: alCel, cortar: func() { http.NewResponseController(w).SetReadDeadline(time.Unix(1, 0)) }, fin: make(chan struct{})}
 	mu.Lock()
 	if activos[id] != nil {
 		mu.Unlock()
@@ -431,7 +600,7 @@ func subir(w http.ResponseWriter, r *http.Request, id string, q url.Values) {
 		responder(w, 500, m{"error": "guardar"})
 		return
 	}
-	n, err := io.CopyBuffer(struct{ io.Writer }{f}, struct{ io.Reader }{&contador{http.MaxBytesReader(w, r.Body, total-desde)}}, make([]byte, 1<<20))
+	n, err := io.CopyBuffer(struct{ io.Writer }{f}, struct{ io.Reader }{&contador{http.MaxBytesReader(w, r.Body, total-desde), alCel}}, make([]byte, 1<<20))
 	if e := f.Close(); err == nil {
 		err = e
 	}
@@ -448,12 +617,19 @@ func subir(w http.ResponseWriter, r *http.Request, id string, q url.Values) {
 		responder(w, 500, m{"error": "guardar"})
 		return
 	}
-	nombre, err := acomodar(parcial, limpio(q.Get("nombre")))
+	nombre, err := acomodar(parcial, destino, limpio(q.Get("nombre")))
 	if err != nil {
 		responder(w, 500, m{"error": "guardar"})
 		return
 	}
 	mu.Lock()
+	if alCel {
+		hechos[id] = filepath.Join(filepath.Base(paraCel), nombre)
+		delete(entregado, nombre)
+		mu.Unlock()
+		responder(w, 200, m{"listo": true, "nombre": nombre})
+		return
+	}
 	hechos[id] = nombre
 	ultimos = append([]recibido{{nombre, total}}, ultimos...)
 	if len(ultimos) > 300 {
@@ -463,11 +639,16 @@ func subir(w http.ResponseWriter, r *http.Request, id string, q url.Values) {
 	responder(w, 200, m{"listo": true, "nombre": nombre})
 }
 
-type contador struct{ io.Reader }
+type contador struct {
+	io.Reader
+	salida bool
+}
 
 func (c *contador) Read(p []byte) (int, error) {
 	n, e := c.Reader.Read(p)
-	bytesTot.Add(int64(n))
+	if !c.salida {
+		bytesTot.Add(int64(n))
+	}
 	return n, e
 }
 
@@ -484,7 +665,7 @@ func limpio(n string) string {
 }
 
 // Pasa el archivo terminado a su lugar sin encimar ninguno que ya exista
-func acomodar(parcial, nombre string) (string, error) {
+func acomodar(parcial, carpeta, nombre string) (string, error) {
 	ext := filepath.Ext(nombre)
 	base := strings.TrimSuffix(nombre, ext)
 	for i := 0; ; i++ {

@@ -35,5 +35,6 @@ setInterval(() => ['directo', 'internet'].forEach((f, i) => {
   } catch (e) {}
 }), 1000);
 function alCerrar() { ir(0); $('internet').remove(); document.querySelector('nav').remove(); }
+for (const e of ['dragover', 'drop']) addEventListener(e, (x) => x.preventDefault());
 ir(0);
 </script></body></html>

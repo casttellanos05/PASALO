@@ -4,6 +4,9 @@
 <header class="top"><div class="marca"><img src="gatito.png" alt=""> <b>Directo</b></div><div class="lado"><div id="estado" class="estado gris">Buscando la compu…</div><button class="btnAyuda" id="bAyuda">❓ Ayuda</button></div></header>
 <main>
   <div id="tienda"></div><div class="aviso" id="pendientes" hidden></div>
+  <div class="tarjeta" id="cajaBajar" hidden><h2 id="titBajar">📬 De la compu para ti</h2>
+    <a class="grande azul" id="bTodo" hidden>⬇️ Guardar todo junto (zip)</a>
+    <ul id="bajar" class="lista"></ul><p class="sub" id="tipFotos" hidden>Para que una foto quede en tu galería: toca <b>📷 Ver</b>, déjala presionada y elige <b>Guardar en Fotos</b>. Lo demás queda en la app <b>Archivos</b>, en Descargas.</p></div>
   <h2>Mandar a la compu</h2>
   <button class="grande azul" id="bFotos">📷 Fotos y videos</button>
   <button class="grande negro" id="bArch">📁 Archivos</button>
@@ -14,8 +17,9 @@
   <div class="aviso resumen" id="resumen" hidden></div>
   <button class="grande azul" id="bOtra" hidden></button>
   <ul id="lista" class="lista"></ul>
-  <h2>De la compu para ti</h2><ul id="bajar" class="lista"></ul><p class="sub" id="nada">Nada por ahora.</p>
+  <p class="sub" id="nada">Lo que te manden desde la compu aparece aquí arriba.</p>
 </main>
+<div class="visor" id="visor" hidden><p id="vTxt"></p><img id="vImg" alt=""><div class="vBot"><button class="mediano" id="vSig">Siguiente ›</button><button class="mediano rojo" id="vCerrar">Cerrar</button></div></div>
 <script src="marcelino.js"></script>
 <script>
 const $ = (i) => document.getElementById(i);
@@ -26,7 +30,7 @@ const A_LA_VEZ = 3;
 const fila = [], enCurso = new Set(), fallidos = new Set(); let corriendo = 0, vuelta = 0;
 Marcelino.montar($('tienda')); Radio.boton($('bRadio')); Pendientes.mostrar($('pendientes'));
 Marcelino.di('¡Ruta directa! ¿Qué llevamos a la compu?', 'saluda', 5000);
-$('bAyuda').onclick = () => ayuda('Mandar a la compu', ['Toca Fotos y videos, o Archivos, y elige lo que quieras.', 'Los circulitos de la galería son del iPhone preparando cada foto. Si son muchas, elige de 15 en 15: mientras mando unas, escoges las otras.', 'Para que el iPhone no las convierta: en la galería toca Opciones y elige Actual.', 'Deja la radio prendida: así intento seguir mandando aunque bloquees el cel. Si el iPhone me detiene, al abrir sigo donde me quedé.', 'Si algo falla o lo cancelas, toca 🔁 para volver a mandarlo.']);
+$('bAyuda').onclick = () => ayuda('Conexión directa', ['Lo que te manden desde la compu aparece hasta arriba. Toca Guardar, o Ver si es una foto y la quieres en tu galería.', 'Toca Fotos y videos, o Archivos, y elige lo que quieras.', 'Los circulitos de la galería son del iPhone preparando cada foto. Si son muchas, elige de 15 en 15: mientras mando unas, escoges las otras.', 'Para que el iPhone no las convierta: en la galería toca Opciones y elige Actual.', 'Deja la radio prendida: así intento seguir mandando aunque bloquees el cel. Si el iPhone me detiene, al abrir sigo donde me quedé.', 'Si algo falla o lo cancelas, toca 🔁 para volver a mandarlo.']);
 // Misma foto = mismo número de guía: si se cierra la app y la eliges otra vez, sigue donde iba
 function guia(f) {
   const s = `${f.name}|${f.size}|${f.lastModified}`; let r = '';
@@ -175,19 +179,47 @@ for (const [b, i] of [['bFotos', 'fotos'], ['bArch', 'arch']]) {
   $(i).onchange = () => { $('prep').hidden = true; agregar($(i).files); $(i).value = ''; };
   $(i).addEventListener('cancel', () => { $('prep').hidden = true; Marcelino.di('No pasa nada, aquí te espero.', 'habla'); if (!corriendo) Radio.apagar(); });
 }
-let vista = '';
+let vista = '', deCompu = [], fotoVa = 0;
+const esIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent) || (navigator.maxTouchPoints > 1 && /Macintosh/.test(navigator.userAgent));
+const esFoto = (n) => /\.(jpe?g|png|gif|webp|heic|heif)$/i.test(n);
+const dir = (n, ver) => `bajar?k=${K}&n=${encodeURIComponent(n)}${ver ? '&ver=1' : ''}`;
+function verFoto(i) {
+  const fs = deCompu.filter((x) => esFoto(x.nombre)); if (!fs.length) return cerrarFoto();
+  fotoVa = i % fs.length;
+  $('vImg').src = dir(fs[fotoVa].nombre, true);
+  $('vTxt').textContent = `${fotoVa + 1} de ${fs.length} · Deja presionada la foto y elige ${esIOS ? '«Guardar en Fotos»' : '«Descargar imagen»'}`;
+  $('vSig').hidden = fs.length < 2; $('visor').hidden = false; document.body.style.overflow = 'hidden';
+}
+function cerrarFoto() { $('visor').hidden = true; $('vImg').removeAttribute('src'); document.body.style.overflow = ''; }
+$('vImg').onerror = () => { if ($('vImg').hasAttribute('src')) $('vTxt').textContent = 'Este dispositivo no puede mostrar esta foto. Ciérrala y usa Guardar.'; };
+$('vSig').onclick = () => verFoto(fotoVa + 1); $('vCerrar').onclick = cerrarFoto;
+function pintarDeCompu(l) {
+  const nuevos = l.filter((x) => !deCompu.some((y) => y.nombre === x.nombre)).length; deCompu = l;
+  $('cajaBajar').hidden = !l.length; $('nada').hidden = !!l.length;
+  $('titBajar').textContent = `📬 De la compu para ti (${l.length})`;
+  $('bTodo').hidden = l.length < 2; $('bTodo').href = 'todo?k=' + K;
+  $('tipFotos').hidden = !(esIOS && l.some((x) => esFoto(x.nombre)));
+  if (nuevos && !corriendo) Marcelino.di(nuevos === 1 ? '¡Te llegó un paquete de la compu!' : `¡Te llegaron ${nuevos} paquetes de la compu!`, 'feliz', 6000);
+  $('bajar').replaceChildren(...l.map((x) => {
+    const li = document.createElement('li'); li.innerHTML = '<div class="info"><div class="nom"></div><div class="det"></div></div><div class="acc"></div>';
+    li.querySelector('.nom').textContent = x.nombre; li.querySelector('.det').textContent = tam(x.tam) + (x.listo ? ' · recibido ✓' : '');
+    const acc = li.querySelector('.acc'), b = document.createElement('a');
+    b.textContent = '⬇️ Guardar'; b.href = dir(x.nombre); b.download = x.nombre; acc.append(b);
+    if (esFoto(x.nombre)) { const v = document.createElement('button'); v.textContent = '📷 Ver'; v.className = 'sec'; v.onclick = () => verFoto(deCompu.filter((y) => esFoto(y.nombre)).findIndex((y) => y.nombre === x.nombre)); acc.prepend(v); }
+    return li;
+  }));
+}
 async function ver() {
   if (!K) return estado('Escanea el QR de la compu', 'rojo');
   try {
     const l = await pide('lista');
     if (l.error) return estado('Escanea otra vez el QR', 'rojo');
-    estado('Conectado ✓', 'verde'); $('nada').hidden = !!l.length;
+    estado('Conectado ✓', 'verde');
     if (JSON.stringify(l) !== vista) {
-      vista = JSON.stringify(l);
-      $('bajar').replaceChildren(...l.map((x) => { const li = document.createElement('li'), a = document.createElement('div'), c = document.createElement('div'), b = document.createElement('a'); a.className = 'info nom'; a.textContent = `${x.nombre} · ${tam(x.tam)}`; c.className = 'acc'; b.textContent = '⬇️ Guardar'; b.href = `bajar?k=${K}&n=${encodeURIComponent(x.nombre)}`; b.download = x.nombre; c.append(b); li.append(a, c); return li; }));
+      vista = JSON.stringify(l); pintarDeCompu(l);
     }
   } catch { if (!corriendo) estado('Buscando la compu…', 'amar'); }
-  setTimeout(ver, 5000);
+  setTimeout(ver, 2500);
 }
 ver();
 </script></body></html>

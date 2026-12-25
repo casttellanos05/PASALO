@@ -40,3 +40,9 @@
 - `programa/inicio.html` = pestañas Directo / Por internet / Invitar (dos iframes vivos: `/directo` = `pc.html`, `/internet/` = la misma app web embebida). `PROGRAMA` en `app.js` detecta ese caso: sin elegir aparato, sin service worker, y guarda en la carpeta del programa con `escritorLocal` (`/subir`). El QR y los links apuntan a la página pública.
 - Invitar: link `#i=` + 12 caracteres, dura 24 h o hasta cerrarlo (`pasalo.invitacion`). Usa un segundo Peer (`...inv-CODIGO`). Conexiones con `c.invitado`: solo mandan; nunca reciben archivos, textos ni avance. El invitado no guarda nada en su localStorage de conexión.
 - Por internet y las invitaciones necesitan la ventana abierta; lo directo no.
+
+## v3.2: Directo en los dos sentidos
+
+- `pc.html` «Mandar al otro dispositivo»: arrastrar o elegir → `/subir?para=cel` copia a `CARGAS/PARA EL CEL`; el otro dispositivo lo ve en `/lista` (cada 2.5 s) y lo baja con `/bajar` o `/todo` (zip al vuelo). `/quitar` (solo desde la compu) borra copias. «Entregado» = salió hasta el último byte.
+- En iPhone por Wi-Fi local (http) no existe «Compartir»: para la galería se usa Ver → dejar presionada → Guardar en Fotos (`/bajar?ver=1`, solo extensiones de foto). SIN probar en iPhone real.
+- Pruebas: `node herramientas/pruebas/internet.cjs TEMP` y `node herramientas/pruebas/directo.cjs TEMP` (a la vez, ~1 min; armar antes el programa).

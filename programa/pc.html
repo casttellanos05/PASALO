@@ -8,9 +8,16 @@
   <div class="tarjeta"><h2>Escanea con la cámara del cel</h2><div id="qr" class="qr"></div>
     <p class="sub" id="dir" style="text-align:center"></p>
     <p class="sub">El cel y la compu deben estar en el mismo Wi-Fi.</p></div>
-  <div class="tarjeta"><h2>Se guarda en</h2><p id="carpeta" style="word-break:break-all"></p><p id="libre" class="sub"></p>
-    <button class="mediano" id="bCarpeta">📁 Abrir la carpeta</button>
-    <p class="sub" style="margin-top:12px">Para mandar algo <b>al cel</b>, ponlo en la carpeta <b>PARA EL CEL</b> que está ahí adentro.</p></div>
+  <div class="tarjeta" id="cajaMandar"><h2>📤 Mandar al otro dispositivo</h2>
+    <input type="file" multiple id="fPc" class="oculto">
+    <label class="soltar" id="soltar" for="fPc" tabindex="0"><span>📦 Arrastra archivos aquí<br><small>o haz clic para elegirlos</small></span></label>
+    <p id="celAhi"></p>
+    <div class="aviso" id="preparo" hidden></div>
+    <button class="mediano" id="bReintentar" hidden>🔁 Intentar otra vez</button>
+    <ul id="salen" class="lista"></ul>
+    <button class="mediano" id="bVaciar" hidden>🧹 Quitar los entregados</button></div>
+  <div class="tarjeta"><h2>Lo que recibes se guarda en</h2><p id="carpeta" style="word-break:break-all"></p><p id="libre" class="sub"></p>
+    <button class="mediano" id="bCarpeta">📁 Abrir la carpeta</button></div>
   <h2 id="cuantos">Recibidos</h2><ul id="lista" class="lista"></ul>
 </main>
 <footer><button class="link" id="bCerrar">Cerrar Pásalo</button><span class="ver" id="ver"></span></footer>
@@ -23,13 +30,90 @@ const orden = (r) => fetch(r, { method: 'POST', headers: { 'X-Pasalo': '1' } }).
 let url = '', antes = null, firma = '', vel = 0, cerrado = false, primera = '';
 Marcelino.montar($('tienda'));
 Marcelino.di('¡Ruta directa abierta! Escanea el código con la cámara de tu cel.', 'saluda', 5000);
-$('bAyuda').onclick = () => ayuda('Conexión directa', ['Escanea el QR con la cámara del cel. Los dos deben estar en el mismo Wi-Fi.', 'En el cel elige fotos, videos o archivos: llegan solos a tu carpeta. La máquina va contando cuántos llegaron.', 'Para mandar algo al cel, ponlo en la carpeta PARA EL CEL.', 'Si cierras esta ventana, lo directo sigue llegando y el programa se apaga solo a la media hora sin uso. Por internet y las invitaciones sí necesitan la ventana abierta.', '¿El cel no abre la página? Permite Pásalo en el aviso de red de la compu.', '¿Va lento? Conecta los dos a la red de 5 GHz de tu módem, si tiene.']);
+$('bAyuda').onclick = () => ayuda('Conexión directa', ['Escanea el QR con la cámara del cel. Los dos deben estar en el mismo Wi-Fi.', 'En el cel elige fotos, videos o archivos: llegan solos a tu carpeta. La máquina va contando cuántos llegaron.', 'Para mandar algo al cel (o a otra compu que escanee el QR), arrástralo a «Mandar al otro dispositivo». Allá aparece solo, con su botón para guardarlo.', 'Lo que mandas es una copia: tu archivo original no se toca. Cuando ya se entregó, puedes quitar la copia para no ocupar espacio.', 'Si cierras esta ventana, lo directo sigue llegando y el programa se apaga solo a la media hora sin uso. Por internet y las invitaciones sí necesitan la ventana abierta.', '¿El cel no abre la página? Permite Pásalo en el aviso de red de la compu.', '¿Va lento? Conecta los dos a la red de 5 GHz de tu módem, si tiene.']);
 $('bCarpeta').onclick = () => orden('carpeta');
 $('bCerrar').onclick = async () => {
   if (!confirm('¿Cerrar Pásalo en esta compu? El cel ya no podrá mandar hasta que lo abras otra vez.')) return;
   await orden('cerrar'); cerrado = true; if (parent !== window && parent.alCerrar) parent.alCerrar();
   $('estado').textContent = 'Cerrado'; $('estado').className = 'estado gris'; Marcelino.trabajando(false); Marcelino.di('¡Hasta luego! Ya puedes cerrar esta ventana.', 'saluda', 60000);
 };
+/* ---- mandar al otro dispositivo ---- */
+let clave = '', salen = [], vistaSalen = null;
+const cola = [], fallas = []; let enviando = false, hechosAhora = 0, totalAhora = 0;
+const nuevoId = () => [...crypto.getRandomValues(new Uint8Array(12))].map((x) => x.toString(16).padStart(2, '0')).join('');
+function mandar(archivos) {
+  if (!archivos.length) return;
+  if (!enviando) { hechosAhora = 0; totalAhora = 0; }
+  $('bReintentar').hidden = true;
+  for (const f of archivos) { cola.push({ f, id: nuevoId() }); totalAhora++; }
+  Marcelino.di(archivos.length === 1 ? '¡Un paquete para tu otro dispositivo! Lo pongo en el mostrador.' : `¡${archivos.length} paquetes para tu otro dispositivo!`, 'feliz');
+  if (!enviando) despachar();
+}
+function subirUno(t, desde) {
+  return new Promise((ok) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', `subir?para=cel&id=${t.id}&tam=${t.f.size}&desde=${desde}&nombre=${encodeURIComponent(t.f.name)}`);
+    x.setRequestHeader('X-Clave', clave); x.setRequestHeader('Content-Type', 'application/octet-stream');
+    x.upload.onprogress = (e) => { $('preparo').textContent = `Preparando ${hechosAhora + 1} de ${totalAhora}: ${t.f.name} · ${Math.floor(100 * (desde + e.loaded) / (t.f.size || 1))}%`; };
+    x.onloadend = () => ok(x.status);
+    x.send(desde ? t.f.slice(desde) : t.f);
+  });
+}
+async function despachar() {
+  enviando = true; $('preparo').hidden = false;
+  while (cola.length) {
+    const t = cola.shift(); let c = 0;
+    $('preparo').textContent = `Preparando ${hechosAhora + 1} de ${totalAhora}: ${t.f.name}`;
+    for (let i = 0; i < 4 && c !== 200 && c !== 507; i++) {
+      if (i) await new Promise((r) => setTimeout(r, 1000));
+      try {
+        if (!clave) clave = (await (await fetch('pc')).json()).clave;
+        const e = await (await fetch(`estado?id=${t.id}&tam=${t.f.size}`, { headers: { 'X-Clave': clave } })).json();
+        c = e.listo ? 200 : !e.cabe ? 507 : await subirUno(t, e.tengo > t.f.size ? 0 : e.tengo);
+      } catch { c = 0; }
+    }
+    if (c === 200) hechosAhora++; else { t.motivo = c === 507 ? 'no hay espacio en la compu para la copia' : 'no se pudo leer'; fallas.push(t); totalAhora--; }
+  }
+  enviando = false;
+  $('preparo').hidden = !fallas.length; $('bReintentar').hidden = !fallas.length;
+  if (fallas.length) { $('preparo').textContent = 'No se mandó: ' + fallas.map((t) => `${t.f.name} (${t.motivo})`).join(', '); Marcelino.di('Algo no se pudo preparar. Toca «Intentar otra vez».', 'error', 6000); }
+}
+$('bReintentar').onclick = () => mandar(fallas.splice(0).map((t) => t.f));
+$('fPc').onchange = () => { mandar([...$('fPc').files]); $('fPc').value = ''; };
+$('soltar').onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); $('fPc').click(); } };
+addEventListener('dragover', (e) => { e.preventDefault(); $('soltar').classList.add('encima'); });
+addEventListener('dragleave', (e) => { if (!e.relatedTarget) $('soltar').classList.remove('encima'); });
+addEventListener('drop', (e) => {
+  e.preventDefault(); $('soltar').classList.remove('encima');
+  const cosas = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
+  const esCarpeta = (i) => { const x = i.webkitGetAsEntry && i.webkitGetAsEntry(); return x && x.isDirectory; };
+  const sirven = cosas.filter((i) => !esCarpeta(i)).map((i) => i.getAsFile()).filter(Boolean);
+  mandar(sirven);
+  if (sirven.length < cosas.length) alert('Las carpetas completas no se pueden mandar. Ábrela y arrastra lo que tiene adentro, o comprímela en un zip.');
+});
+async function quitar(que, texto) { if (confirm(texto)) { const r = await orden('quitar?' + que); if (r && !(await r.json()).listo) alert('No se pudo quitar: el otro dispositivo lo está bajando. Intenta en un momento.'); } }
+$('bVaciar').onclick = async () => {
+  if (!confirm('¿Quitar los que ya se entregaron? Se borran de la carpeta PARA EL CEL de esta compu.')) return;
+  for (const x of salen.filter((x) => x.listo)) await orden('quitar?n=' + encodeURIComponent(x.nombre));
+};
+function pintarSalida(d) {
+  clave = d.clave; salen = d.paraCel;
+  const n = salen.length, ya = salen.filter((x) => x.listo).length;
+  $('celAhi').textContent = d.cel ? '🟢 Tu otro dispositivo está conectado' : n > ya ? '🟡 Esperando: escanea el QR o abre Pásalo en el otro dispositivo' : '⚪ Escanea el QR en el otro dispositivo para que lo reciba';
+  $('bVaciar').hidden = !ya;
+  const v = JSON.stringify(salen);
+  if (v === vistaSalen) return;
+  const antes = vistaSalen && JSON.parse(vistaSalen); vistaSalen = v;
+  if (antes && ya > antes.filter((x) => x.listo).length) Marcelino.di(ya === n ? '¡Entregado! Tu otro dispositivo ya recibió todo.' : `Tu otro dispositivo ya recibió ${ya} de ${n}.`, 'feliz', 4000);
+  $('salen').replaceChildren(...salen.map((x) => {
+    const li = document.createElement('li'); li.innerHTML = '<div class="info"><div class="nom"></div><div class="det"></div></div><div class="acc"></div>';
+    li.querySelector('.nom').textContent = x.nombre;
+    li.querySelector('.det').textContent = tam(x.tam) + ' · ' + (x.van ? `bajando… ${Math.min(100, Math.floor(100 * x.van / (x.tam || 1)))}%` : x.listo ? 'entregado ✓' : 'listo para que lo guardes allá');
+    const b = document.createElement('button'); b.textContent = '✕'; b.className = 'quitar'; b.title = 'Quitar'; b.setAttribute('aria-label', 'Quitar ' + x.nombre);
+    b.onclick = () => quitar('n=' + encodeURIComponent(x.nombre), `¿Quitar «${x.nombre}»? Se borra de la carpeta PARA EL CEL de esta compu.`);
+    li.querySelector('.acc').append(b); return li;
+  }));
+}
 async function ver() {
   if (cerrado) return;
   try {
@@ -41,6 +125,7 @@ async function ver() {
       url = u; $('qr').innerHTML = ''; $('dir').textContent = u === 'no' ? 'La compu no está conectada a ningún Wi-Fi.' : `${d.ips[0]}:${d.puerto}`;
       if (u !== 'no') { const q = qrcode(0, 'M'); q.addData(u); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 6, margin: 2, scalable: true }); }
     }
+    pintarSalida(d);
     $('carpeta').textContent = d.carpeta;
     $('libre').textContent = 'Espacio libre: ' + tam(d.libre);
     if (antes) { const v = Math.max(0, d.bytes - antes.b) / ((t - antes.t) / 1000); vel = vel ? vel * .6 + v * .4 : v; }

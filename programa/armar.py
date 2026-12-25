@@ -1,7 +1,7 @@
 # Arma los programas de Windows y Mac. Uso (desde pasalo/): python programa/armar.py RUTA_DE_go.exe
 import os, shutil, struct, subprocess, sys, zipfile
 GO = os.path.abspath(sys.argv[1]); AQUI = os.path.dirname(os.path.abspath(__file__)); RAIZ = os.path.dirname(AQUI)
-WEB = os.path.join(AQUI, 'web'); SAL = os.path.join(RAIZ, 'descargas'); VER = '3.1'
+WEB = os.path.join(AQUI, 'web'); SAL = os.path.join(RAIZ, 'descargas'); VER = '3.2'
 shutil.rmtree(WEB, ignore_errors=True); os.makedirs(WEB + '/img'); os.makedirs(SAL, exist_ok=True)
 for de, a in [('programa/pc.html', 'pc.html'), ('programa/cel.html', 'cel.html'), ('programa/inicio.html', 'inicio.html'), ('app.css', 'app.css'), ('tienda.css', 'tienda.css'), ('marcelino.js', 'marcelino.js'),
               ('lib/qrcode.js', 'qrcode.js'), ('icons/icon-192.png', 'icono.png'), ('icons/gatito.png', 'gatito.png'), ('img/radio.wav', 'img/radio.wav')]:

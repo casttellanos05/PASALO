@@ -89,3 +89,10 @@ body{background:var(--fondo) radial-gradient(#f7e2b4 1.5px,transparent 1.6px) 0 
 .mediano.rojo{background:var(--rojo)}
 #cajaInvitar .filaTexto{flex-wrap:wrap}
 #cajaInvitar .filaTexto .mediano{flex:1}
+
+/* Directo: de la compu al otro dispositivo */
+.soltar:focus-visible{outline:3px solid #ffc928;outline-offset:2px}
+.visor{position:fixed;inset:0;z-index:50;background:#1b120aee;color:#fff;display:flex;flex-direction:column;align-items:center;gap:10px;padding:calc(14px + env(safe-area-inset-top)) 12px calc(14px + env(safe-area-inset-bottom))}
+.visor p{margin:0;text-align:center;font-weight:700}
+.visor img{flex:1;min-height:0;max-width:100%;object-fit:contain;-webkit-touch-callout:default}
+.vBot{display:flex;gap:10px}
